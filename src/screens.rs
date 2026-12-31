@@ -1,10 +1,10 @@
 //! A board maker (Designer) finds screens (Viewers) on the network, connects once with the code on their screen, and sends shows.
 use crate::{json, ok_text, pack, random_hex, reply, App, Request};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::Ordering::SeqCst, Arc};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 47811;
@@ -78,18 +78,11 @@ pub fn listen(app: &Arc<App>) {
     let Ok(server) = TcpListener::bind(("0.0.0.0", PORT)).or_else(|_| TcpListener::bind("0.0.0.0:0")) else { return };
     app.screen.lock().unwrap().port = server.local_addr().map_or(0, |a| a.port());
     let a = app.clone();
-    std::thread::spawn(move || {
-        let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        for s in server.incoming().flatten() {
-            if busy.fetch_add(1, SeqCst) >= 16 { busy.fetch_sub(1, SeqCst); continue; }
-            let (a, busy) = (a.clone(), busy.clone());
-            std::thread::spawn(move || { let _ = answer(&a, &s); busy.fetch_sub(1, SeqCst); });
-        }
-    });
+    crate::apart(move || crate::accept(server, 16, move |s| crate::serve(s, |req| answer(&a, req, s))));
     let a = app.clone();
-    std::thread::spawn(move || follow(&a));
+    crate::apart(move || follow(&a));
     let a = app.clone();
-    std::thread::spawn(move || {
+    crate::apart(move || {
         let Ok(s) = UdpSocket::bind(("0.0.0.0", PORT)) else { return };
         let mut b = [0; 64];
         loop {
@@ -102,19 +95,7 @@ pub fn listen(app: &Arc<App>) {
     });
 }
 
-/// Takes in what a sender is still sending, for a few seconds at most. Hanging up on it would lose our answer.
-fn hear_out(out: &TcpStream, body: &mut impl Read) -> io::Result<()> {
-    let _ = out.shutdown(std::net::Shutdown::Write);
-    let _ = out.set_read_timeout(Some(Duration::from_secs(1)));
-    let (start, mut left, mut buf) = (Instant::now(), 256usize << 20, [0u8; 65536]);
-    while start.elapsed() < Duration::from_secs(5) && left > 0 {
-        match body.read(&mut buf) { Ok(n) if n > 0 => left = left.saturating_sub(n), _ => break }
-    }
-    Ok(())
-}
-
-fn answer(app: &App, out: &TcpStream) -> io::Result<()> {
-    let Some(mut req) = Request::read(out) else { return Ok(()) };
+fn answer(app: &App, req: &mut Request, out: &TcpStream) -> io::Result<()> {
     // Browsers name the page a request comes from; a Designer never does.
     if req.header("origin").is_some() { return reply(out, "403 Forbidden", "text/plain", "", b""); }
     match (req.method.as_str(), req.path.as_str()) {
@@ -127,16 +108,15 @@ fn answer(app: &App, out: &TcpStream) -> io::Result<()> {
         }
         ("POST", "/show") => {
             let key = req.header("x-key").unwrap_or("").to_string();
-            if key.len() != 64 || !app.screen.lock().unwrap().keys.contains(&key) { ok_text(out, "key")?; return hear_out(out, &mut req.body); }
+            if key.len() != 64 || !app.screen.lock().unwrap().keys.contains(&key) { return ok_text(out, "key"); }
             let done = pack::read(app, &mut req.body).and_then(|show| crate::write_safely(&app.dir.join("screen.json"), show.as_bytes()));
-            if done.is_ok() { app.shows.fetch_add(1, SeqCst); }
-            ok_text(out, if done.is_ok() { "ok" } else { "failed" })?;
-            hear_out(out, &mut req.body)
+            if done.is_ok() { app.tell(&app.shows); }
+            ok_text(out, if done.is_ok() { "ok" } else { "failed" })
         }
         // The signature decides whether a part is used; the key only says who may bring one.
         ("POST", "/part") => {
             let known = app.screen.lock().unwrap().keys.iter().any(|k| Some(k.as_str()) == req.header("x-key"));
-            if !known { ok_text(out, "key")?; return hear_out(out, &mut req.body); }
+            if !known { return ok_text(out, "key"); }
             if req.body.limit() > crate::parts::MOST { return ok_text(out, "file"); }
             let mut b = Vec::new();
             req.body.read_to_end(&mut b)?;
@@ -144,7 +124,7 @@ fn answer(app: &App, out: &TcpStream) -> io::Result<()> {
         }
         ("POST", "/renew") => {
             let known = app.screen.lock().unwrap().keys.iter().any(|k| Some(k.as_str()) == req.header("x-key"));
-            if known { app.renewed.fetch_add(1, SeqCst); }
+            if known { app.tell(&app.renewed); }
             ok_text(out, if known { "ok" } else { "key" })
         }
         ("POST", "/status" | "/notice" | "/link" | "/turn") => {
@@ -154,7 +134,7 @@ fn answer(app: &App, out: &TcpStream) -> io::Result<()> {
             let text = req.text(5000)?;
             if req.path == "/turn" {
                 let done = app.screen.lock().unwrap().set_turn(&text);
-                app.notices.fetch_add(1, SeqCst); // the page looks at both
+                app.tell(&app.notices); // the page looks at both
                 return ok_text(out, if done { "ok" } else { "failed" });
             }
             if req.path == "/link" {
@@ -173,35 +153,59 @@ fn answer(app: &App, out: &TcpStream) -> io::Result<()> {
 /// the address and, once a board came from it, that board's tag. Without tags the whole file is read every 15 minutes.
 fn follow(app: &App) {
     let file = app.dir.join("link");
-    let (mut last, mut next) = (String::new(), Instant::now());
+    // `broken`: the tag of a board that could not be used, so that it is not loaded again every minute.
+    let (mut last, mut next, mut broken) = (String::new(), Instant::now(), String::new());
     loop {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let (url, seen) = text.split_once('\n').unwrap_or((&text, ""));
-        if url != last { last = url.to_string(); next = Instant::now(); }
+        if url != last { last = url.to_string(); next = Instant::now(); broken.clear(); }
         if !url.is_empty() && Instant::now() >= next {
-            let mut wait = 60;
-            let how = match crate::net::newer(url, seen) {
-                Ok(None) => "ok",
-                Ok(Some((body, tag))) => {
-                    let sum = { use std::hash::{DefaultHasher, Hasher}; let mut h = DefaultHasher::new(); h.write(&body); format!("sum {:016x}", h.finish()) };
-                    let tag = if tag.is_empty() { wait = 900; sum } else { tag };
-                    // Someone may have changed the link meanwhile.
-                    let still = || fs::read_to_string(&file).unwrap_or_default() == text;
-                    if tag == seen { "ok" } else if !still() { "wait" } else {
-                        match pack::read(app, &mut body.as_slice()).and_then(|show| crate::write_safely(&app.dir.join("screen.json"), show.as_bytes())) {
-                            Ok(()) => { let _ = crate::write_safely(&file, format!("{url}\n{tag}").as_bytes()); app.shows.fetch_add(1, SeqCst); "ok" }
-                            Err(_) => "bad",
-                        }
+            let (mut wait, part) = (60, app.dir.join("link.part"));
+            let known = if broken.is_empty() { seen } else { &broken };
+            let how = match board_at(url, known, &part) {
+                Ok(None) => {
+                    if known.starts_with("sum ") { wait = 900; }
+                    if broken.is_empty() { "ok" } else { "bad" }
+                }
+                // Someone may have changed the link meanwhile.
+                Ok(Some(_)) if fs::read_to_string(&file).unwrap_or_default() != text => "wait",
+                Ok(Some(tag)) => {
+                    if tag.starts_with("sum ") { wait = 900; }
+                    match fs::File::open(&part).and_then(|f| pack::read(app, &mut BufReader::new(f))).and_then(|show| crate::write_safely(&app.dir.join("screen.json"), show.as_bytes())) {
+                        Ok(()) => { let _ = crate::write_safely(&file, format!("{url}\n{tag}").as_bytes()); broken.clear(); app.tell(&app.shows); "ok" }
+                        Err(e) => { if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) { broken = tag; } "bad" }
                     }
                 }
                 Err(e) => e,
             };
+            let _ = fs::remove_file(&part);
             let mut s = app.screen.lock().unwrap();
             if s.link.is_empty() || s.link.starts_with(url) { s.link = format!("{url}\t{how}"); }
             next = Instant::now() + Duration::from_secs(wait);
         }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Reads the board at a link into the file `part`, unless it is the one we have, and gives its tag. A board can be as big as
+/// its videos, so it goes to the disk and not into memory; and to spare that, only when it is a new one.
+fn board_at(url: &str, seen: &str, part: &Path) -> Result<Option<String>, &'static str> {
+    const NONE: u64 = 0xcbf2_9ce4_8422_2325;
+    let add = |sum: &mut u64, b: &[u8]| for x in b { *sum = (*sum ^ *x as u64).wrapping_mul(0x100_0000_01b3); };
+    let mut sum = NONE;
+    if seen.starts_with("sum ") {
+        // This place gives no tags. Is it still the same?
+        crate::net::newer(url, "", &mut |b| { add(&mut sum, b); true })?;
+        if seen == format!("sum {sum:016x}") { return Ok(None); }
+        sum = NONE;
+    }
+    let mut file = None;
+    let tag = crate::net::newer(url, seen, &mut |b| {
+        add(&mut sum, b);
+        if file.is_none() { file = fs::File::create(part).ok(); }
+        file.as_mut().is_some_and(|f| f.write_all(b).is_ok())
+    })?;
+    Ok(tag.map(|t| if t.is_empty() { format!("sum {sum:016x}") } else { t }))
 }
 
 /// The file "notices" has one line per notice: id, tab, JSON. An empty text asks for them, "id\njson" puts one there and "id\n" takes it off.
@@ -216,7 +220,7 @@ fn notice(app: &App, text: &str) -> String {
     if !json.is_empty() { l.push(format!("{id}\t{json}")); }
     let from = l.len().saturating_sub(50);
     if crate::write_safely(&file, l[from..].join("\n").as_bytes()).is_err() { return "failed".into(); }
-    app.notices.fetch_add(1, SeqCst);
+    app.tell(&app.notices);
     "ok".into()
 }
 
@@ -263,9 +267,9 @@ fn call(addr: &str, method: &str, path: &str, key: &str, len: u64, body: impl Fn
     let mut s = TcpStream::connect_timeout(&to, Duration::from_secs(4))?;
     s.set_read_timeout(Some(Duration::from_secs(if path == "/show" { 60 } else { 8 })))?;
     s.set_write_timeout(Some(Duration::from_secs(30)))?;
-    write!(s, "{method} {path} HTTP/1.1\r\nHost: {to}\r\nContent-Length: {len}\r\nConnection: close\r\n")?;
-    if !key.is_empty() { write!(s, "X-Key: {key}\r\n")?; }
-    s.write_all(b"\r\n")?;
+    s.set_nodelay(true)?;
+    let key = if key.is_empty() { String::new() } else { format!("X-Key: {key}\r\n") };
+    s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {to}\r\nContent-Length: {len}\r\nConnection: close\r\n{key}\r\n").as_bytes())?;
     let sent = body(&mut s);
     let mut text = String::new();
     s.take(300_000).read_to_string(&mut text)?;

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Goes up when parts from before could no longer work with this program.
-const API: u32 = 3;
+const API: u32 = 4;
 const LIST: &str = include_str!("../ui/parts.txt");
 const KEY: &str = include_str!("../ui/parts.key");
 /// Where updates are published; empty: only from a file.
@@ -57,27 +57,7 @@ fn signed(key: &[u8], body: &[u8], sign: &[u8]) -> bool {
     ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, key).verify(body, sign).is_ok()
 }
 #[cfg(windows)]
-fn signed(key: &[u8], body: &[u8], sign: &[u8]) -> bool {
-    use windows_sys::Win32::Security::Cryptography::*;
-    if key.len() != 65 || sign.len() != 64 { return false; }
-    let mut blob = Vec::from(BCRYPT_ECDSA_PUBLIC_P256_MAGIC.to_le_bytes());
-    blob.extend(32u32.to_le_bytes());
-    blob.extend(&key[1..]);
-    let mut hash = [0u8; 32];
-    // SAFETY: every pointer is to a buffer of the length given with it, and the handles are closed once.
-    unsafe {
-        if BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, body.as_ptr(), body.len() as u32, hash.as_mut_ptr(), 32) != 0 { return false; }
-        let (mut alg, mut k) = (std::ptr::null_mut(), std::ptr::null_mut());
-        if BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_ECDSA_P256_ALGORITHM, std::ptr::null(), 0) != 0 { return false; }
-        let mut fine = false;
-        if BCryptImportKeyPair(alg, std::ptr::null_mut(), BCRYPT_ECCPUBLIC_BLOB, &mut k, blob.as_ptr(), blob.len() as u32, 0) == 0 {
-            fine = BCryptVerifySignature(k, std::ptr::null(), hash.as_ptr(), 32, sign.as_ptr(), 64, 0) == 0;
-            BCryptDestroyKey(k);
-        }
-        BCryptCloseAlgorithmProvider(alg, 0);
-        fine
-    }
-}
+fn signed(key: &[u8], body: &[u8], sign: &[u8]) -> bool { key.len() == 65 && sign.len() == 64 && crate::win::signed(key, body, sign) }
 
 pub struct Parts { dir: PathBuf, on: Mutex<HashMap<String, Part>> }
 

@@ -102,17 +102,18 @@ function refresh(s) {
     if (s.pc) jobs.push(host.stats().then(function (x) { l.pc = x; }, function () { l.pc = null; }));
     work = Promise.all(jobs).then(function () { l.at = Date.now(); });
   } else if (s.data && s.data.url) {
-    var from = s.data; work = host.fetch(dataUrl(from.url)).then(function (t) {
+    var from = s.data; work = readOnce(dataUrl(from.url)).then(function (t) {
       if (s.data !== from) return; var v = valueAt(t, from.path); if (v === null) throw new Error('That value is no longer in the link.');
       from.last = { v: v, at: Date.now() }; s[dataKey(s)] = dataText(from); l.at = Date.now(); l.error = '';
     });
   } else {
     var url = s.link.url;
-    work = host.fetch(dataUrl(url)).then(function (t) {
+    work = readOnce(dataUrl(url)).then(function (t) {
       if (s.link.url !== url) return;
       var table = parseTable(t);
       l.cols = table.cols;
-      if (!s.link.map || !Object.keys(s.link.map).some(function (k) { return table.cols.indexOf(s.link.map[k]) >= 0; })) s.link.map = guessMap(s.type, table.cols);
+      // Columns that someone chose stay: an answer without any of them is an error page or another list.
+      if (!s.link.map) s.link.map = guessMap(s.type, table.cols); else if (!Object.keys(s.link.map).some(function (k) { return table.cols.indexOf(s.link.map[k]) >= 0; })) throw new Error('The list at that link has other columns now. Choose them again.');
       var rows = applyMap(s.type, table, s.link.map);
       if (!rows.length) throw new Error('The link works, but the list is empty.');
       l.rows = rows; l.at = Date.now(); l.error = '';
@@ -122,6 +123,8 @@ function refresh(s) {
   return work.catch(function (e) { l.error = e.message; }).then(function () { l.busy = false; liveChanged(owners[s.id] || s); });
 }
 var owners = {}; // rows of a list with a value of their own from a link: the list they are in
+// Many prices can come from one sheet: it is then read once for all of them.
+var reading = {}; function readOnce(url) { function end() { delete reading[url]; } if (!reading[url]) { reading[url] = host.fetch(url); reading[url].then(end, end); } return reading[url]; }
 function needsLive(s) { if (s.data && s.data.url) return true; if (!FIELDS[s.type]) return false; return s.type === 'servers' ? (s.rows || []).some(function (r) { return r.address; }) || s.pc : linkOn(s); }
 // Everything with live data on these cards; the elements of a page count one by one.
 function liveParts(slides) {
@@ -148,7 +151,7 @@ function tickLive(slides) {
     var every = (s.type === 'servers' ? s.every || 30 : s.data && s.data.url ? s.data.every || 60 : s.link.every || 60) * 1000, l = live[s.id];
     // An address that was just typed in is checked soon.
     if (s.type === 'servers' && l && l.checks && s.rows.some(function (r) { return r.address && !l.checks[r.address.trim()]; })) every = 2500;
-    if (!l || !l.tried || Date.now() - l.tried >= every) refresh(s);
+    var gone = l && l.tried ? Date.now() - l.tried : every; if (gone >= every || gone < 0) refresh(s); // below 0: the clock was put back
   });
 }
 
@@ -321,7 +324,8 @@ function drawCardNow(s, show, playing) {
   }
   if (s.type === 'menu' && s.photo) { el.classList.add('has-photo'); el.appendChild(seenAt(h('img.s-photo', { src: 'media/' + s.photo.file, alt: '' }), s.photo)); }
   if (show.logo && !(s.type === 'menu' && s.photo)) { el.classList.add('has-logo'); el.appendChild(h('img.s-logo', { src: 'media/' + show.logo.file, alt: '' })); }
-  var body = { menu: drawMenu, numbers: drawNumbers, workload: drawWorkload, servers: drawServers }[s.type](s, tall);
+  var draw = { menu: drawMenu, numbers: drawNumbers, workload: drawWorkload, servers: drawServers }[s.type]; if (!draw) { if (!playing) el.appendChild(h('div.s-body', null, h('div.s-empty', null, 'This card comes from a newer version. Update the app to see it.'))); return el; }
+  var body = draw(s, tall);
   if (s.type !== 'servers' && !rowsOf(s).length) {
     var l = live[s.id] || {};
     body = h('div.s-empty', null, linkOn(s) ? (l.error ? 'No data yet. Display Board Studio keeps trying.' : 'Getting the data…') : 'Nothing here yet.');
@@ -346,6 +350,7 @@ function fitBox(box) {
   if (was) t.textContent = was;
   return fine;
 }
+var fits = {}, fitCount = 0, fitLast = {}; // what fitted before: most cards come back, and then two looks are enough instead of eleven
 function fitWords(box) {
   function ok(k) { box.style.setProperty('--k', k); return box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1 && !tooWide() && !(k > .8 && wraps()); }
   // Large letters are only better while names stay on one line.
@@ -353,9 +358,15 @@ function fitWords(box) {
   function tooWide() { return [].some.call(box.querySelectorAll('.n-tile strong,.st,.w-row em'), function (x) { return x.scrollWidth > x.parentNode.clientWidth + 1 || (x.tagName === 'EM' && x.scrollWidth > x.clientWidth + 1); }); }
   var lo = +box.getAttribute('data-max') ? .2 : .4, hi = +box.getAttribute('data-max') || 1.8;
   if (ok(hi)) return true;
-  if (!ok(lo)) return false;
-  for (var i = 0; i < 9; i++) { var m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
-  ok(lo);
+  var kind = hi + '|' + box.clientWidth + 'x' + box.clientHeight, key = kind + '|' + box.childElementCount + box.textContent, was = fits[key] || fitLast[kind];
+  if (was && ok(was[0]) && !ok(was[1])) { lo = was[0]; hi = was[1]; }
+  else {
+    if (!ok(lo)) return false;
+    for (var i = 0; i < 9; i++) { var m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
+  }
+  if (!fits[key] && ++fitCount > 300) { fits = {}; fitCount = 1; }
+  fits[key] = fitLast[kind] = [lo, hi];
+  box.style.setProperty('--k', lo);
   return true;
 }
 // Puts a slide into a box on the page, scaled to the box's width.

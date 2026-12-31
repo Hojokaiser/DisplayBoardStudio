@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
                         url = c.start(); core = c;
                         // Without this many devices ignore the call that looks for screens.
                         WifiManager w = (WifiManager) app.getSystemService(WIFI_SERVICE);
-                        if (w != null) { lock = w.createMulticastLock("screens"); lock.acquire(); }
+                        if (w != null) { lock = w.createMulticastLock("screens"); lock.setReferenceCounted(false); lock.acquire(); }
                     }
                 }
                 runOnUiThread(() -> { if (web != null) web.loadUrl(url); WatchService.sync(this); });
@@ -52,7 +52,7 @@ public final class MainActivity extends Activity {
     private void open() {
         web = new WebView(this); web.setBackgroundColor(0xff14181f);
         WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true); s.setMediaPlaybackRequiresUserGesture(false); s.setTextZoom(100); s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(false); s.setTextZoom(100); s.setAllowFileAccess(false); s.setAllowContentAccess(false);
         web.addJavascriptInterface(new Bridge(), "Native");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { // only the app's own page; what somebody taps opens in the browser
@@ -179,7 +179,7 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation") @Override public void onBackPressed() {
         web.evaluateJavascript("!!(window.androidBack && androidBack())", r -> { if (!"true".equals(r)) moveTaskToBack(true); });
     }
-    @Override protected void onPause() { super.onPause(); web.onPause(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); }
+    @Override protected void onPause() { super.onPause(); web.onPause(); if (lock != null && core != null && !"screen".equals(core.mode())) lock.release(); /* it costs battery */ }
+    @Override protected void onResume() { super.onResume(); web.onResume(); if (lock != null) lock.acquire(); }
     @Override protected void onDestroy() { super.onDestroy(); WebView w = web; web = null; w.destroy(); }
 }

@@ -37,7 +37,7 @@ final class Screens {
     synchronized void report(String t) { report = t; reported = System.nanoTime(); }
     /** The seconds since the page last said something or -1, the internet link with how it went, and what the page said. */
     private synchronized String status() { return "VFLOWBOARD\n" + id + "\n" + name + "\n" + (report == null ? -1 : (System.nanoTime() - reported) / 1_000_000_000L) + "\n" + link + "\n" + (report == null ? "" : report); }
-    private String turned(String t) { boolean done = turn(t); core.notices.incrementAndGet(); return done ? "ok" : "failed"; } // the page looks at both
+    private String turned(String t) { boolean done = turn(t); core.news(core.notices); return done ? "ok" : "failed"; } // the page looks at both
     private synchronized String link(String t) {
         if (!t.isEmpty() && !t.matches("https?://\\P{Cntrl}+")) return "failed";
         try { core.writeSafely("link", Core.utf8(t)); } catch (IOException e) { return "failed"; }
@@ -59,10 +59,11 @@ final class Screens {
                 if (got != null) {
                     if (got[0].startsWith("sum ")) wait = 900;
                     if (!got[0].equals(seen)) synchronized (this) {
-                        if (Core.readText(file).equals(text)) { core.writeSafely("screen.json", Core.utf8(got[1])); core.writeSafely("link", Core.utf8(url + "\n" + got[0])); core.shows.incrementAndGet(); } else how = "wait"; // someone changed the link meanwhile
+                        if (Core.readText(file).equals(text)) { core.writeSafely("screen.json", Core.utf8(got[1])); core.writeSafely("link", Core.utf8(url + "\n" + got[0])); core.news(core.shows); } else how = "wait"; // someone changed the link meanwhile
                     }
                 }
-            } catch (Net.Why e) { how = e.getMessage(); } catch (IOException | RuntimeException e) { how = "bad"; }
+            } catch (Net.Why e) { how = e.getMessage(); } catch (IOException | RuntimeException | OutOfMemoryError e) { how = "bad"; }
+            if (how.equals("bad") || how.equals("big")) wait = 300; // not the whole wrong file every minute
             synchronized (this) { if (link.isEmpty() || link.startsWith(url)) link = url + "\t" + how; }
             next = System.nanoTime() + wait * 1_000_000_000L;
         }
@@ -77,7 +78,7 @@ final class Screens {
         if (!json.isEmpty()) l.add(n + "\t" + json);
         StringBuilder o = new StringBuilder(); for (String x : l.subList(Math.max(0, l.size() - 50), l.size())) o.append(o.length() > 0 ? "\n" : "").append(x);
         try { core.writeSafely("notices", Core.utf8(o.toString())); } catch (IOException e) { return "failed"; }
-        core.notices.incrementAndGet(); return "ok";
+        core.news(core.notices); return "ok";
     }
     /** The last line is what the page said about its size: "1920x1080", a space, and how it hangs. */
     private synchronized String hello() {
@@ -138,12 +139,12 @@ final class Screens {
         else if (what.equals("POST /show")) {
             if (!knows(r.header("x-key"))) { Core.text(out, "key"); return; }
             String done = "ok";
-            try { core.writeSafely("screen.json", Core.utf8(Pack.read(core, r.body))); core.shows.incrementAndGet(); } catch (IOException e) { done = "failed"; }
+            try { core.writeSafely("screen.json", Core.utf8(Pack.read(core, r.body))); core.news(core.shows); } catch (IOException e) { done = "failed"; }
             Core.text(out, done);
         } else if (what.equals("POST /part")) {
             String a = "ok"; if (!knows(r.header("x-key"))) a = "key"; else if (r.body.left > Parts.MOST) a = "file"; else try { core.parts.install(Core.readAll(r.body, Parts.MOST)); } catch (Parts.Bad e) { a = e.getMessage(); }
             Core.text(out, a);
-        } else if (what.equals("POST /renew")) { boolean k = knows(r.header("x-key")); if (k) core.renewed.incrementAndGet(); Core.text(out, k ? "ok" : "key");
+        } else if (what.equals("POST /renew")) { boolean k = knows(r.header("x-key")); if (k) core.news(core.renewed); Core.text(out, k ? "ok" : "key");
         } else if (what.equals("POST /status") || what.equals("POST /notice") || what.equals("POST /link") || what.equals("POST /turn")) Core.text(out, !knows(r.header("x-key")) ? "key" : r.path.equals("/status") ? status() : r.path.equals("/turn") ? turned(r.text(20)) : r.path.equals("/link") ? link(r.text(5000)) : notice(r.text(5000)));
         else Core.none(out, "404 Not Found");
     }

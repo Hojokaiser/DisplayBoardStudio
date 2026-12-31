@@ -1,4 +1,4 @@
-app	2026.12.30.19.32
+app	2026.12.31.13.33
 till:loyverse	1	1	till-loyverse-1.till	Loyverse
 till:zoho-books	1	1	till-zoho-books-1.till	Zoho Books
 till:zoho-inventory	1	1	till-zoho-inventory-1.till	Zoho Inventory

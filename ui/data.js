@@ -11,8 +11,11 @@ var FIELDS = {
 };
 
 function splitCsv(text) {
-  var first = text.split(/\r?\n/, 1)[0], best = ',', most = 0;
-  [',', ';', '\t'].forEach(function (d) { var n = first.split(d).length; if (n > most) { most = n; best = d; } });
+  var best = ',', most = 0, said = /^\s*"?sep=(.)"?[ \t]*\r?\n/i.exec(text); if (said) text = text.slice(said[0].length); // Excel writes this first
+  // What stands between the cells is in every line; a comma in a name isn't.
+  var top = text.split(/\r?\n/, 12).filter(function (l) { return l.trim(); }).slice(0, 6);
+  [',', ';', '\t'].forEach(function (d) { var n = top.map(function (l) { return l.replace(/"[^"]*"/g, '').split(d).length; }), v = Math.min.apply(null, n) * 100 + (n[0] || 0); if (v > most) { most = v; best = d; } });
+  if (said) best = said[1];
   var out = [], row = [], cell = '', quoted = false;
   for (var i = 0; i < text.length; i++) {
     var c = text[i];
@@ -142,20 +145,36 @@ var TIME = /(\d{1,2})[:h](\d{2})(\s?[ap]\.?m\.?)?|(\d{1,2})(\s?[ap]\.?m\.?)/gi;
 function kindOf(t, loose) {
   t = String(t === undefined || t === null ? '' : t).trim(); if (!t) return '';
   if (/^(\d{1,2}[:h]\d{2}(\s?[ap]\.?m\.?)?|\d{1,2}\s?[ap]\.?m\.?)(\s?([-–]|to)\s?(\d{1,2}[:h]\d{2}(\s?[ap]\.?m\.?)?|\d{1,2}\s?[ap]\.?m\.?))?$/i.test(t)) return 'time';
-  var sign = '(?:R|[$€£¥₹₩₪₺₽฿]|[A-Z]{2,3}\\$?|kr|zł)', m = t.match(new RegExp('^(' + sign + '\\s?)?(\\d[\\d.,\\s]*)(\\s?' + sign + ')?$')); if (!m) return '';
+  var sign = '(?:R|[$€£¥₹₩₪₺₽฿]|[A-Z]{2,3}\\$?|kr|zł)', m = t.match(new RegExp('^(' + sign + '\\s?)?(\\d[\\d.,\\s]*)(\\s?' + sign + ')?$')); if (/^0\d\d/.test(t)) return ''; if (!m) return loose && t !== '24/7' && amounts(t).length ? 'price' : '';
   return loose || m[1] || m[3] || /[.,]\d{2}$/.test(m[2].trim()) ? 'price' : '';
+}
+// The amounts of money in a price: two in "45 / 80" and "R95 – R120", the last one in "2 for 100", the first one in "R95/100 g". Gives [[from, to]].
+function amounts(t) {
+  t = String(t === undefined || t === null ? '' : t); var l = [], m, re = /\d{1,3}(?:[\s'’.,]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*/g, sign = '(?:R|[$€£¥₹₩₪₺₽฿]|[A-Z]{2,3}\\$?|kr|zł)', before = new RegExp(sign + '\\s?$'), after = new RegExp('^\\s?' + sign + '(?![a-z])');
+  while ((m = re.exec(t))) {
+    var a = m.index, b = a + m[0].length, x = { a: a, b: b, n: toNum(m[0]), sure: before.test(t.slice(0, a)) || after.test(t.slice(b)) || /[.,]\d{2}$/.test(m[0]), of: /^\s?(?:for|voor|für|pour|por|per)\s?\D{0,3}\d/i.test(t.slice(b)) };
+    if (!before.test(t.slice(0, a)) && /^\s?(?:[x×%"”:]|(?:g|gr|kg|mg|ml|cl|dl|l|lt|ltr|litres?|liters?|oz|lbs?|cm|mm|m|km|inch|pcs?|pieces?|packs?|slices?|persons?|people|pax|portions?|mins?|minutes?|h|hrs?|hours?|days?|st|stk|stück)(?![a-zà-ÿ]))/i.test(t.slice(b))) continue; // how much of it, not what it costs
+    if (/^0\d\d/.test(m[0])) return []; // a telephone number or the like
+    l.push(x);
+  }
+  // "2 for 100", "R100 for 2": the one that is surely money, or else the bigger one.
+  l.forEach(function (x, i) { var y = l[i + 1]; if (x.of && y) ((x.sure !== y.sure ? x.sure : x.n > y.n) ? y : x).no = true; });
+  return l.filter(function (x) { return !x.no; }).map(function (x) { return [x.a, x.b]; });
 }
 // "1.500" as a price is one thousand five hundred, "0.500" is a half.
 var THOUSANDS = /^[1-9]\d{0,2}(\.\d{3})+$/;
-// Changes the first number in a price and keeps how it is written. round: '', '0.5', '1', '5', '10' or '.99'
-function shiftPrice(text, fn, round) {
-  var m = String(text).match(/\d(?:[\d.,\s'’]*\d)?/); if (!m) return null;
-  var raw = m[0], v = toNum(THOUSANDS.test(raw) ? raw.replace(/\./g, '') : raw), dec = raw.match(/[.,](\d{1,2})$/), n = Math.max(0, fn(v)), step = parseFloat(round); if (isNaN(v)) return null;
+// Changes the amounts in a price, or only the first one, and keeps how they are written. round: '', '0.5', '1', '5', '10' or '.99'
+function shiftPrice(text, fn, round, first) {
+  text = String(text); var l = amounts(text), m = text.match(/\d(?:[\d.,]*\d)?/); if (!l.length && m) l = [[m.index, m.index + m[0].length]]; if (first) l = l.slice(0, 1);
+  return l.length ? l.reverse().reduce(function (t, x) { var s = t !== null ? shiftAmount(t.slice(x[0], x[1]), fn, round) : null; return s === null ? null : t.slice(0, x[0]) + s + t.slice(x[1]); }, text) : null;
+}
+function shiftAmount(raw, fn, round) {
+  var v = toNum(THOUSANDS.test(raw) ? raw.replace(/\./g, '') : raw), dec = raw.match(/[.,](\d{1,2})$/) || raw.match(/^0[.,](\d{3})$/), n = Math.max(0, fn(v)), step = parseFloat(round), least = dec && dec[1].length === 3 ? 1000 : 100; if (isNaN(v)) return null;
   if (round === '.99') n = Math.max(1, Math.ceil(Math.round(n * 100) / 100)) - .01; else if (step) n = v > 0 && n > 0 ? Math.max(step, Math.round(n / step + 1e-9) * step) : 0;
-  n = Math.round(n * 100 + 1e-7) / 100;
+  n = Math.round(n * least + 1e-7) / least;
   var s = n.toFixed(dec ? Math.max(dec[1].length, Math.round(n * 10) !== n * 10 && Math.abs(n * 10 - Math.round(n * 10)) > 1e-6 ? 2 : 1) : n % 1 ? 2 : 0), comma = dec && dec[0][0] === ',';
   var p = s.split('.'), group = (raw.replace(/[.,]\d{1,2}$/, '').match(/[.,\s'’]/) || [''])[0]; if (raw[0] === '0') group = ''; if (group) p[0] = p[0].replace(/\B(?=(\d{3})+$)/g, group);
-  return text.slice(0, m.index) + p.join(comma || group === '.' ? ',' : '.') + text.slice(m.index + raw.length);
+  return p.join(comma || group === '.' ? ',' : '.');
 }
 function shiftTime(text, mins) {
   var any = false, out = String(text).replace(TIME, function (all, a, b, ap, c, cp) {
@@ -187,7 +206,7 @@ function valuesIn(text) {
   return out;
 }
 function valueAt(text, path) {
-  var t = text.replace(/^\uFEFF/, '').trim(), o, p = path || [];
+  var t = text.replace(/^\uFEFF/, '').trim(), o, p = path || []; if (t[0] === '<') return null; // a web page, not a value
   if (/^[{[]/.test(t)) o = JSON.parse(t); else if (!p.length) return t; else o = parseTable(text).rows;
   p.forEach(function (s) { if (o === null || o === undefined) return; o = s && typeof s === 'object' ? (Array.isArray(o) ? o.filter(function (x) { return x && x[s.k] === s.v; })[0] : undefined) : o[s]; });
   return o === null || o === undefined || typeof o === 'object' ? null : String(o);
@@ -234,6 +253,13 @@ function onDates(r, d) {
 function timedOf(show) { var l = []; show.slides.forEach(function (s) { [s].concat(s.els || []).forEach(function (e) { l.push(e); (e.rows || []).forEach(function (r) { l.push(r); }); }); (s.paths || []).forEach(function (p) { l.push(p); }); }); return l; }
 // What of a card is there at this moment. Changes when something comes or goes.
 function dueKey(s, d, away) { return timedOf({ slides: [s] }).slice(1).map(function (o) { return o.when || o.hidden || o.unless ? (o.hidden || !isDue(o.when, d) || (away && away(o)) ? '0' : '1') : ''; }).join(''); }
+// Whether all that is on this card has times of its own, and none of them is now: then the card is left out.
+function nothingOn(s, d, away) {
+  function off(o) { return !!o.hidden || !isDue(o.when, d) || !!(away && away(o)); }
+  if (!FIELDS[s.type] && s.type !== 'page' && s.type !== 'advert') return true; // from a newer version
+  if (s.type === 'page') return !s.media && !!(s.els && s.els.length) && s.els.every(off);
+  var l = FIELDS[s.type] && !(s.link && s.link.on) && !s.pc ? (s.rows || []).filter(function (r) { return !r.head; }) : []; return l.length > 0 && l.every(off);
+}
 // The times of day a board knows. Cards keep a copy of the times, so a screen needs nothing else.
 function partsOf(show) {
   return show.parts || [{ id: 'morning', name: 'Breakfast', from: '06:00', to: '11:00' }, { id: 'noon', name: 'Lunch', from: '11:00', to: '16:00' }, { id: 'evening', name: 'Dinner', from: '16:00', to: '22:00' }];
@@ -251,4 +277,4 @@ function gapsOf(slides, ok) {
   }
   return list;
 }
-if (typeof module !== 'undefined') module.exports = { dueKey: dueKey, timedOf: timedOf, kindOf: kindOf, shiftPrice: shiftPrice, shiftTime: shiftTime, valuesIn: valuesIn, valueAt: valueAt, dataText: dataText, gapsOf: gapsOf, parseTable: parseTable, guessMap: guessMap, applyMap: applyMap, dataUrl: dataUrl, parsePaste: parsePaste, toNum: toNum, level: level, isDue: isDue, onDates: onDates };
+if (typeof module !== 'undefined') module.exports = { nothingOn: nothingOn, dueKey: dueKey, timedOf: timedOf, kindOf: kindOf, shiftPrice: shiftPrice, shiftTime: shiftTime, valuesIn: valuesIn, valueAt: valueAt, dataText: dataText, gapsOf: gapsOf, parseTable: parseTable, guessMap: guessMap, applyMap: applyMap, dataUrl: dataUrl, parsePaste: parsePaste, toNum: toNum, level: level, isDue: isDue, onDates: onDates };

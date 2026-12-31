@@ -37,7 +37,7 @@ PackageVersion={int(y)}.{int(mo) * 100 + int(d)}.{int(h) * 100 + int(mi)}.0
 DisplayVersion={v}
 
 [Dependencies]
-Requires64bitOS=yes
+Requires64bitOS=no
 RequiresAdmin=no
 
 [Control]

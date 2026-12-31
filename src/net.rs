@@ -1,19 +1,19 @@
 //! Reading links and checking servers. Errors are short words that the page turns into sentences.
 use std::io;
-use std::io::Write;
 #[cfg(unix)]
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 type Answer = Result<(u16, Vec<u8>), &'static str>;
-type Headers = Vec<(String, String)>;
-type Full = Result<(u16, Headers, Vec<u8>), &'static str>;
+pub type Headers = Vec<(String, String)>;
+/// Takes the content bit by bit; false if there is no room for it.
+pub type Sink<'a> = &'a mut dyn FnMut(&[u8]) -> bool;
 
 /// What to ask for: only whether it answers, how much and how long at most, extra header lines, a form to send, and whether to stay at this address.
-struct Ask<'a> { head_only: bool, max: usize, secs: u64, extra: &'a str, post: Option<&'a str>, stay: bool }
+pub struct Ask<'a> { pub head_only: bool, pub max: usize, pub secs: u64, pub extra: &'a str, pub post: Option<&'a str>, pub stay: bool }
 
-fn split(url: &str) -> Option<(bool, String, u16, String)> {
+pub fn split(url: &str) -> Option<(bool, String, u16, String)> {
     let (tls, rest) = if let Some(r) = url.strip_prefix("https://") { (true, r) } else { (false, url.strip_prefix("http://")?) };
     let rest = rest.split('#').next()?;
     let cut = rest.find(['/', '?']).unwrap_or(rest.len());
@@ -45,37 +45,35 @@ fn connect(host: &str, port: u16, limit: Duration) -> Result<TcpStream, &'static
     Err(last)
 }
 
-/// Gets a link, following redirects. With `head_only` the content is left out.
 /// A picture or a piece of music.
-pub fn grab(url: &str) -> Answer { fetch(url, &Ask { head_only: false, max: 30 << 20, secs: 90, extra: "", post: None, stay: false }).map(|a| (a.0, a.2)) }
-pub fn get(url: &str, head_only: bool) -> Answer {
-    fetch(url, &Ask { head_only, max: 5 << 20, secs: 20, extra: "", post: None, stay: false }).map(|a| (a.0, a.2))
-}
+pub fn grab(url: &str) -> Answer { fetch(url, &Ask { head_only: false, max: 30 << 20, secs: 90, extra: "", post: None, stay: false }) }
+/// Gets a link, following redirects. With `head_only` the content is left out.
+pub fn get(url: &str, head_only: bool) -> Answer { fetch(url, &Ask { head_only, max: 5 << 20, secs: 20, extra: "", post: None, stay: false }) }
 /// With a key (a whole header line) or a form, which must not follow a redirect to someone else.
 pub fn private(url: &str, key: &str, form: Option<&str>) -> Answer {
     let extra = if key.is_empty() { String::new() } else { format!("{key}\r\n") };
-    fetch(url, &Ask { head_only: false, max: 10 << 20, secs: 40, extra: &extra, post: form, stay: true }).map(|a| (a.0, a.2))
+    fetch(url, &Ask { head_only: false, max: 10 << 20, secs: 40, extra: &extra, post: form, stay: true })
 }
-fn fetch(url: &str, ask: &Ask) -> Full {
-    let url = url.trim();
-    split(url).ok_or("bad")?;
-    if cfg!(windows) || std::env::var_os("VFS_CURL").is_some() { curl(url, ask) } else { direct(url, ask) }
+fn fetch(url: &str, ask: &Ask) -> Answer {
+    let mut body = Vec::new();
+    let status = direct(url.trim(), ask, &mut |b| { body.extend_from_slice(b); true })?.0;
+    Ok((status, body))
 }
 
-/// A board at a link, if it isn't the one with the tag `seen`; with its own tag, which is empty if the other side gives none.
-pub fn newer(url: &str, seen: &str) -> Result<Option<(Vec<u8>, String)>, &'static str> {
+/// A board at a link, if it isn't the one with the tag `seen`: its content goes to `sink`, and its own tag comes back, empty if the other side gives none.
+pub fn newer(url: &str, seen: &str, sink: Sink) -> Result<Option<String>, &'static str> {
     let extra = match seen.split_once(' ') {
         Some(("etag", t)) => format!("If-None-Match: {t}\r\n"),
         Some(("date", t)) => format!("If-Modified-Since: {t}\r\n"),
         _ => String::new(),
     };
-    let (status, headers, body) = fetch(url, &Ask { head_only: false, max: 300 << 20, secs: 900, extra: &extra, post: None, stay: false })?;
+    let (status, headers) = direct(url.trim(), &Ask { head_only: false, max: 300 << 20, secs: 900, extra: &extra, post: None, stay: false }, sink)?;
     let get = |k: &str, n: &str| headers.iter().find(|h| h.0 == k).map(|h| format!("{n} {}", h.1));
     match status {
         304 => Ok(None),
         200 => {
             let tag = get("etag", "etag").or_else(|| get("last-modified", "date")).unwrap_or_default();
-            Ok(if !tag.is_empty() && tag == seen { None } else { Some((body, tag)) })
+            Ok(if !tag.is_empty() && tag == seen { None } else { Some(tag) })
         }
         401 | 403 => Err("private"),
         404 | 410 => Err("gone"),
@@ -83,51 +81,11 @@ pub fn newer(url: &str, seen: &str) -> Result<Option<(Vec<u8>, String)>, &'stati
     }
 }
 
-/// Windows has curl, which knows the company's certificates and proxies.
-fn curl(url: &str, ask: &Ask) -> Full {
-    let head_only = ask.head_only;
-    let heads = std::env::temp_dir().join(format!("vfs-{}", crate::random_hex(12)));
-    let exe = std::env::var_os("SystemRoot").map_or("curl".into(), |r| std::path::PathBuf::from(r).join("System32\\curl.exe"));
-    let mut c = std::process::Command::new(exe);
-    c.args(["-q", if ask.stay { "-s" } else { "-sL" }, "-K", "-", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-redirs", "6", "--connect-timeout", "8", "-g",
-        "-A", "DisplayBoardStudio", "-w", "\n%{http_code}"]);
-    c.args(["--max-time", &ask.secs.to_string(), "--max-filesize", &ask.max.to_string(), "-D"]).arg(&heads);
-    if head_only { c.args(["-o", if cfg!(windows) { "NUL" } else { "/dev/null" }]); }
-    c.arg("--url").arg(url).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-    // Keys go in through a pipe: other programs can read a command line.
-    let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let mut told: String = ask.extra.lines().map(|l| format!("header = \"{}\"\n", quote(l))).collect();
-    if let Some(f) = ask.post { told += &format!("data = \"{}\"\n", quote(f)); }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no black window
-    let out = c.spawn().and_then(|mut p| { p.stdin.take().map_or(Ok(()), |mut i| i.write_all(told.as_bytes()))?; p.wait_with_output() }).map_err(|_| "connect");
-    let text = String::from_utf8_lossy(&std::fs::read(&heads).unwrap_or_default()).into_owned();
-    let _ = std::fs::remove_file(&heads);
-    let out = out?;
-    match out.status.code() {
-        Some(0) => {}
-        Some(6) => return Err("dns"),
-        Some(28) => return Err("timeout"),
-        Some(35 | 51 | 58 | 60 | 77) => return Err("cert"),
-        Some(63) if !head_only => return Err("big"),
-        Some(63) => {}
-        _ => return Err("connect"),
-    }
-    let cut = out.stdout.iter().rposition(|b| *b == b'\n').ok_or("http")?;
-    let status = std::str::from_utf8(&out.stdout[cut + 1..]).ok().and_then(|s| s.trim().parse().ok()).ok_or("http")?;
-    // After redirects there are several blocks of headers: the last one counts.
-    let last = text.trim_end().replace("\r\n", "\n");
-    let headers = last.rsplit("\n\n").next().unwrap_or("").lines().filter_map(|l| l.split_once(':')).map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string())).collect();
-    let mut body = out.stdout;
-    body.truncate(cut);
-    Ok((status, headers, body))
-}
-
 #[cfg(windows)]
-fn direct(_: &str, _: &Ask) -> Full { Err("connect") }
+use crate::win::direct;
 
 #[cfg(unix)]
-fn direct(first: &str, want: &Ask) -> Full {
+fn direct(first: &str, want: &Ask, sink: Sink) -> Result<(u16, Headers), &'static str> {
     let mut url = first.to_string();
     for _ in 0..7 {
         let (tls, host, port, path) = split(&url).ok_or("bad")?;
@@ -137,11 +95,11 @@ fn direct(first: &str, want: &Ask) -> Full {
         let name = if port == if tls { 443 } else { 80 } { host.clone() } else { format!("{host}:{port}") };
         let (how, form) = want.post.map_or(("GET", String::new()), |f| ("POST", format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n", f.len())));
         let ask = format!("{how} {path} HTTP/1.1\r\nHost: {name}\r\nUser-Agent: DisplayBoardStudio\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n{form}{}\r\n{}", want.extra, want.post.unwrap_or(""));
-        let (status, headers, body) = if tls {
+        let (status, headers) = if tls {
             let id = rustls::pki_types::ServerName::try_from(host.trim_matches(['[', ']']).to_string()).map_err(|_| "bad")?;
             let c = rustls::ClientConnection::new(trust()?, id).map_err(|_| "cert")?;
-            talk(rustls::StreamOwned::new(c, s), &ask, want)?
-        } else { talk(s, &ask, want)? };
+            talk(rustls::StreamOwned::new(c, s), &ask, want, sink)?
+        } else { talk(s, &ask, want, sink)? };
         let to = headers.iter().find(|h| h.0 == "location").map(|h| h.1.clone());
         match to {
             Some(to) if !want.stay && (300..400).contains(&status) => {
@@ -149,7 +107,7 @@ fn direct(first: &str, want: &Ask) -> Full {
                 url = if to.contains("://") { to } else if let Some(r) = to.strip_prefix("//") { format!("{}://{r}", if tls { "https" } else { "http" }) }
                     else if to.starts_with('/') { base + &to } else { format!("{base}{}/{to}", path.split('?').next().unwrap().rsplit_once('/').map_or("", |p| p.0)) };
             }
-            _ => return Ok((status, headers, body)),
+            _ => return Ok((status, headers)),
         }
     }
     Err("http")
@@ -173,8 +131,7 @@ fn trust() -> Result<std::sync::Arc<rustls::ClientConfig>, &'static str> {
 }
 
 #[cfg(unix)]
-fn talk(mut s: impl Read + Write, ask: &str, want: &Ask) -> Full {
-    let max = want.max;
+fn talk(mut s: impl Read + Write, ask: &str, want: &Ask, sink: Sink) -> Result<(u16, Headers), &'static str> {
     use std::io::{BufRead, BufReader};
     s.write_all(ask.as_bytes()).and_then(|_| s.flush()).map_err(|e| why(&e))?;
     let (mut r, start) = (BufReader::new(s), Instant::now());
@@ -193,20 +150,26 @@ fn talk(mut s: impl Read + Write, ask: &str, want: &Ask) -> Full {
         }
         if n == 0 || headers.len() > 200 { return Err("http"); }
     }
-    let mut body = Vec::new();
-    if want.head_only || (300..400).contains(&status) || status == 204 { return Ok((status, headers, body)); }
+    if want.head_only || (300..400).contains(&status) || status == 204 { return Ok((status, headers)); }
     let get = |k: &str| headers.iter().find(|h| h.0 == k).map(|h| h.1.to_ascii_lowercase());
-    // Reads up to `n` bytes; false if the connection ended first.
-    let take = |r: &mut BufReader<_>, n: usize, body: &mut Vec<u8>| -> Result<bool, &'static str> {
-        if n > max || body.len() + n > max { return Err("big"); }
-        let (end, mut b) = (body.len() + n, [0; 16 << 10]);
-        while body.len() < end {
+    let (mut had, mut b) = (0, vec![0; 16 << 10]);
+    // Passes on `n` bytes, or all there are without a number; false if the connection ended first.
+    let mut take = |r: &mut BufReader<_>, n: Option<usize>| -> Result<bool, &'static str> {
+        if n.is_some_and(|n| n > want.max - had) { return Err("big"); }
+        let mut left = n.unwrap_or(usize::MAX);
+        while left > 0 {
             if start.elapsed() > Duration::from_secs(want.secs) { return Err("timeout"); }
-            let some = (end - body.len()).min(b.len());
+            let some = left.min(b.len());
             match r.read(&mut b[..some]) {
                 Ok(0) => return Ok(false),
-                Ok(k) => body.extend_from_slice(&b[..k]),
+                Ok(k) => {
+                    if k > want.max - had { return Err("big"); }
+                    if !sink(&b[..k]) { return Err("room"); }
+                    had += k;
+                    left -= k;
+                }
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(why(&e)),
             }
         }
@@ -218,16 +181,16 @@ fn talk(mut s: impl Read + Write, ask: &str, want: &Ask) -> Full {
             r.by_ref().take(1000).read_line(&mut line).map_err(|e| why(&e))?;
             let n = usize::from_str_radix(line.split(';').next().unwrap().trim(), 16).map_err(|_| "http")?;
             if n == 0 { break; }
-            if !take(&mut r, n, &mut body)? { return Err("http"); }
+            if !take(&mut r, Some(n))? { return Err("http"); }
             let mut end = String::new();
             r.by_ref().take(2).read_line(&mut end).map_err(|e| why(&e))?;
         }
     } else if let Some(n) = get("content-length").and_then(|v| v.parse().ok()) {
-        if !take(&mut r, n, &mut body)? { return Err("http"); }
+        if !take(&mut r, Some(n))? { return Err("http"); }
     } else {
-        while take(&mut r, 1, &mut body)? { if body.len() == max { return Err("big"); } }
+        take(&mut r, None)?;
     }
-    Ok((status, headers, body))
+    Ok((status, headers))
 }
 
 /// {"state": "up" | "warn" | "down", "ms", "code", "err"}. A web address must give a page; for a plain
@@ -257,7 +220,7 @@ pub fn check(address: &str) -> String {
     let (tx, rx) = std::sync::mpsc::channel();
     for port in [443, 80, 22, 445, 3389, 53] {
         let (tx, host) = (tx.clone(), address.to_string());
-        std::thread::spawn(move || {
+        crate::apart(move || {
             let up = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|a| match TcpStream::connect_timeout(&a, Duration::from_secs(4)) {
                 Ok(_) => true,
                 Err(e) => e.kind() == io::ErrorKind::ConnectionRefused,

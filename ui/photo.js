@@ -9,11 +9,13 @@ var photo = (function () {
   function str(b, at, n) { return String.fromCharCode.apply(null, b.subarray(at, at + n)); }
   function canvas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
   function out(c, type, ext) { return new Promise(function (ok, no) { c.toBlob(function (b) { if (b) ok({ blob: b, ext: ext }); else no(new Error('big')); }, type, .9); }); }
-  function clear(c) { // does anything show through?
-    var s = canvas(64, 64), x = s.getContext('2d'); x.drawImage(c, 0, 0, 64, 64);
-    var d = x.getImageData(0, 0, 64, 64).data; for (var i = 3; i < d.length; i += 4) if (d[i] < 250) return true; return false;
+  function clear(c) { // does anything show through, even one small corner?
+    var x = c.getContext('2d'), n = Math.max(1, Math.floor(1e6 / c.width));
+    for (var y = 0; y < c.height; y += n) { var d = x.getImageData(0, y, c.width, Math.min(n, c.height - y)).data; for (var i = 3; i < d.length; i += 4) if (d[i] < 250) return true; }
+    return false;
   }
-  function finish(c) { return clear(c) ? out(c, 'image/png', 'png') : out(c, 'image/jpeg', 'jpg'); }
+  // solid: it was a JPEG, so nothing shows through.
+  function finish(c, solid) { return !solid && clear(c) ? out(c, 'image/png', 'png') : out(c, 'image/jpeg', 'jpg'); }
   // Draws something of w x h, turned the way the camera was held (1 to 8, as cameras write it).
   function fit(img, w, h, turn) {
     var k = Math.min(1, MOST / Math.max(w, h)), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k)), side = turn > 4, c = canvas(side ? H : W, side ? W : H), x = c.getContext('2d');
@@ -28,7 +30,7 @@ var photo = (function () {
       i.src = u;
     });
   }
-  function redraw(blob, turn) { return load(blob).then(function (i) { return finish(fit(i, i.naturalWidth, i.naturalHeight, turn)); }); }
+  function redraw(blob, turn, solid) { return load(blob).then(function (i) { return finish(fit(i, i.naturalWidth, i.naturalHeight, turn), solid); }); }
   function plain(rgba, w, h, turn) { var c = canvas(w, h); c.getContext('2d').putImageData(new ImageData(rgba, w, h), 0, 0); return finish(fit(c, w, h, turn)); }
 
   function svg(blob) {
@@ -147,7 +149,7 @@ var photo = (function () {
       if (w > 300 && h > 200) found.push({ at: i, size: w * h, own: own });
     }
     found.sort(function (a, c) { return c.size - a.size; });
-    return found.slice(0, 3).reduce(function (p, f) { return p.catch(function () { return redraw(new Blob([b.subarray(f.at)], { type: 'image/jpeg' }), f.own ? 1 : turn); }); }, fail('type'));
+    return found.slice(0, 3).reduce(function (p, f) { return p.catch(function () { return redraw(new Blob([b.subarray(f.at)], { type: 'image/jpeg' }), f.own ? 1 : turn, true); }); }, fail('type'));
   }
 
   function ready(f) {
@@ -159,12 +161,12 @@ var photo = (function () {
       var e = host.kind(f); if (VIDEO.test('.' + e) || (brand && !/^avi[fs]|^mif1/.test(brand)) || /^video\//.test(f.type)) return e ? { blob: f, ext: e } : fail('type');
       if (/^GIF8/.test(a)) return { blob: f, ext: 'gif' }; // may move
       if (a === 'RIFF' && str(b, 8, 4) === 'WEBP' && str(b, 12, 4) === 'VP8X' && b[20] & 2) return { blob: f, ext: 'webp' };
-      if (/^\x89PNG/.test(a) && /acTL/.test(text)) return { blob: f, ext: 'png' };
+      if (/^\x89PNG/.test(a) && /acTL/.test(str(b, 0, b.length))) return { blob: f, ext: 'png' };
       if (a === '8BPS') return bytes(f).then(psd);
       if (/^II\*\0|^MM\0\*/.test(a) && /^tiff?$/.test(end)) return bytes(f).then(function (all) { return tiff(all).catch(function (x) { return inside(all).catch(function () { throw x; }); }); });
       if (/^II|^MM\0|^FUJI/.test(a)) return bytes(f).then(inside);
       if (/<svg[\s>]/i.test(text) || end === 'svg' || f.type === 'image/svg+xml') return svg(f);
-      return redraw(f);
+      return redraw(f, 1, b[0] === 0xff && b[1] === 0xd8);
     });
   }
   var WHY = {
@@ -175,9 +177,9 @@ var photo = (function () {
   function smaller(src, most) {
     return new Promise(function (ok, no) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = no; i.src = src; }).then(function (i) {
       var w = i.naturalWidth, h = i.naturalHeight, k = most / Math.max(w, h); if (k >= 1) return null;
-      var c = canvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height); return finish(c).then(function (b) { c.width = c.height = 0; return b; });
+      var c = canvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height); return finish(c, /\.jpe?g$/i.test(src)).then(function (b) { c.width = c.height = 0; return b; });
     });
   }
-  return { ready: ready, save: finish, smaller: smaller, extra: EXTRA, why: function (e) { return WHY[e] || WHY.type; }, lzw: lzw, unpackBits: unpackBits };
+  return { ready: ready, save: function (c) { return finish(c); }, smaller: smaller, extra: EXTRA, why: function (e) { return WHY[e] || WHY.type; }, lzw: lzw, unpackBits: unpackBits };
 })();
 if (typeof module !== 'undefined') module.exports = photo;

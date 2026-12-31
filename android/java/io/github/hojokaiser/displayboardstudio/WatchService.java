@@ -10,7 +10,7 @@ import java.io.File;
 public final class WatchService extends Service {
     private static final String STAY = "watching", NEWS = "trouble"; // a channel keeps its sound for good, so the silent one from before ("news") was replaced
     private static final int ID = 1;
-    private Watch watch; private HandlerThread thread; private Handler work; private PowerManager.WakeLock awake; private String line = "";
+    private Watch watch; private HandlerThread thread; private Handler work; private PowerManager.WakeLock awake; private String line = ""; private volatile boolean over;
 
     static File dir(Context c) { return new File(c.getFilesDir(), "DisplayBoardStudio"); }
     /** Starts or stops it, as the file "watch" says. */
@@ -54,11 +54,12 @@ public final class WatchService extends Service {
         // A sleeping phone has no network unless the person allowed it: silence then says nothing about the screens.
         if (!p.isDeviceIdleMode() || p.isIgnoringBatteryOptimizations(getPackageName())) {
             awake.acquire(120000);
-            try { String l = watch.round(this::tell); if (!l.equals(line)) { line = l; manager().notify(ID, lasting()); } } catch (RuntimeException e) { /* next time */ } finally { awake.release(); }
+            try { String l = watch.round(this::tell); if (over) return; if (!l.equals(line)) { line = l; manager().notify(ID, lasting()); } } catch (RuntimeException e) { /* next time */ } finally { awake.release(); }
         }
+        synchronized (this) { if (over) return;
         work.removeCallbacksAndMessages(null); work.postDelayed(this::round, 60000);
         // While the phone sleeps the line above stands still; the alarm wakes it now and then.
-        ((AlarmManager) getSystemService(ALARM_SERVICE)).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 180000, alarm());
+        ((AlarmManager) getSystemService(ALARM_SERVICE)).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 180000, alarm()); }
     }
     private PendingIntent alarm() {
         Intent i = new Intent(this, WatchService.class); int f = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
@@ -71,6 +72,7 @@ public final class WatchService extends Service {
     }
     private Notification lasting() { return start(STAY).setOngoing(true).setShowWhen(false).setContentTitle("Watching your screens").setContentText(line).build(); }
     @SuppressWarnings("deprecation") private void tell(String tag, String title, String text) {
+        if (over) return;
         java.util.List<String> old = shown.remove(tag); if (text == null) { manager().cancel(tag, 2); return; }
         java.util.List<String> now = java.util.Arrays.asList(text.split("\n")); shown.put(tag, now);
         Notification.Builder b = start(NEWS).setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setShowWhen(true).setWhen(System.currentTimeMillis())
@@ -78,5 +80,5 @@ public final class WatchService extends Service {
         if (Build.VERSION.SDK_INT < 26) b.setDefaults(Notification.DEFAULT_ALL);
         manager().notify(tag, 2, b.build());
     }
-    @Override public void onDestroy() { ((AlarmManager) getSystemService(ALARM_SERVICE)).cancel(alarm()); work.removeCallbacksAndMessages(null); thread.quitSafely(); }
+    @Override public synchronized void onDestroy() { over = true; ((AlarmManager) getSystemService(ALARM_SERVICE)).cancel(alarm()); work.removeCallbacksAndMessages(null); thread.quitSafely(); }
 }

@@ -6,8 +6,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); top=$(dirname "$here")
 . "$top/packaging/where.sh"; sdk=${SDK:-$(android_sdk)} out=$HOME/.cache/display-board-studio-build/android
 if [ -z "${INSIDE:-}" ]; then
-    mkdir -p "$out"
-    exec flatpak run --user --no-documents-portal --filesystem="$top" --filesystem="$sdk:ro" --filesystem="$out" --env=FLATPAK_ENABLE_SDK_EXT=openjdk17 \
+    mkdir -p "$out"; short=$(dirname "$out")/short
+    if command -v node >/dev/null; then "$top/packaging/shorten.js" "$short"; else rm -rf "${short:?}"; fi
+    exec flatpak run --user --no-documents-portal --filesystem="$top" --filesystem="$sdk:ro" --filesystem="$(dirname "$out")" --env=FLATPAK_ENABLE_SDK_EXT=openjdk17 \
         --env=INSIDE=1 --env=SDK="$sdk" --env=HOME="$HOME" --command=bash org.freedesktop.Sdk//25.08 "$here/build.sh" "$@"
 fi
 export PATH=/usr/lib/sdk/openjdk17/bin:$PATH JAVA_HOME=/usr/lib/sdk/openjdk17/jvm/openjdk-17
@@ -16,7 +17,8 @@ rm -rf "${out:?}"/* && mkdir -p "$out/gen" "$out/assets" "$out/classes" && cd "$
 if [ "${1:-}" = classes ]; then
     javac -Xlint:all,-options,-serial,-try --release 8 -d classes "$here"/java/io/github/hojokaiser/displayboardstudio/{Core,Pack,Parts,Screens,Net,Till,Watch}.java "$here/test/Pc.java"; exit
 fi
-cp "$top"/ui/* assets/; cp "$top/LICENSE" "$top/NOTICE" assets/; cp "$top/VERSION" assets/version.txt
+cp "$top"/ui/* assets/; [ ! -d ../short ] || cp ../short/*.js assets/ # shorter copies of the same scripts
+cp "$top/LICENSE" "$top/NOTICE" assets/; cp "$top/VERSION" assets/version.txt
 "$tools/aapt2" compile --dir "$here/res" -o res.zip
 IFS=. read -r y mo d h mi <<< "$version"
 "$tools/aapt2" link -o base.apk -I "$jar" --manifest "$here/AndroidManifest.xml" --min-sdk-version $api --target-sdk-version 34 \

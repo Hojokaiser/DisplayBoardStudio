@@ -21,6 +21,9 @@ final class Core {
     final AtomicInteger shows = new AtomicInteger();
     /** Goes up when a notice arrives or is taken off. */
     final AtomicInteger notices = new AtomicInteger();
+    private final Object bell = new Object();
+    /** Counts one up and wakes the pages that wait for news. */
+    void news(AtomicInteger n) { synchronized (bell) { n.incrementAndGet(); bell.notifyAll(); } }
     final Assets assets;
     private final Object write = new Object();
     private volatile String[] prepared = { "", "" };
@@ -60,10 +63,13 @@ final class Core {
         return size - left;
     }
     /** A power cut leaves either the old or the new file. */
-    void writeSafely(String name, byte[] data) throws IOException {
+    void writeSafely(String name, byte[] data) throws IOException { writeSafely(name, new ByteArrayInputStream(data), data.length); }
+    /** Straight from the network to the disk: a phone version can be larger than the memory an app gets. */
+    void writeSafely(String name, InputStream in, long size) throws IOException {
         synchronized (write) {
-            File tmp = new File(dir, name + ".new");
-            try (FileOutputStream f = new FileOutputStream(tmp)) { f.write(data); f.getFD().sync(); }
+            File tmp = new File(dir, name + ".new"); boolean all = false;
+            try (FileOutputStream f = new FileOutputStream(tmp)) { all = copy(in, f, size) == size; f.getFD().sync(); } finally { if (!all) tmp.delete(); }
+            if (!all) throw new EOFException();
             if (!tmp.renameTo(new File(dir, name))) throw new IOException("rename");
         }
     }
@@ -99,7 +105,7 @@ final class Core {
                             // Reads what was left unread for a moment: closing at once could lose the answer.
                             s.shutdownOutput(); s.setSoTimeout(2000); copy(r.body, null, r.body.left > 0 ? 8 << 20 : 0);
                         }
-                    } catch (IOException | RuntimeException e) { /* the other side left */ } finally { busy.decrementAndGet(); close(s); }
+                    } catch (IOException | RuntimeException | OutOfMemoryError e) { /* the other side left, or it was too big */ } finally { busy.decrementAndGet(); close(s); }
                 });
             }
         });
@@ -140,10 +146,10 @@ final class Core {
             byte[] b = readAll(body, max); if (b.length != n) throw new EOFException(); return new String(b, StandardCharsets.UTF_8);
         }
     }
-    static void reply(OutputStream out, String status, String kind, String extra, byte[] body) throws IOException {
-        out.write(utf8("HTTP/1.1 " + status + "\r\nContent-Type: " + kind + "\r\nContent-Length: " + body.length + "\r\nConnection: close\r\nCache-Control: no-store\r\n"
+    static void reply(OutputStream out, String status, String kind, String extra, byte[] body) throws IOException { head(out, status, kind, extra, body.length); out.write(body); out.flush(); }
+    private static void head(OutputStream out, String status, String kind, String extra, long size) throws IOException {
+        out.write(utf8("HTTP/1.1 " + status + "\r\nContent-Type: " + kind + "\r\nContent-Length: " + size + "\r\nConnection: close\r\nCache-Control: no-store\r\n"
             + "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n" + extra + "\r\n"));
-        out.write(body); out.flush();
     }
     static void text(OutputStream out, String s) throws IOException { reply(out, "200 OK", "text/plain; charset=utf-8", "", utf8(s)); }
     private static void json(OutputStream out, String s) throws IOException { reply(out, "200 OK", "application/json", "", utf8(s)); }
@@ -193,7 +199,7 @@ final class Core {
             else if (path.equals("api/info")) json(out, screens.info());
             else if (path.equals("api/parts")) text(out, parts.list());
             else if (path.equals("api/trial")) text(out, parts.onTrial() ? "1" : "");
-            else if (path.equals("api/web")) { byte[] b; try (InputStream in = new FileInputStream(new File(dir, "phone.html"))) { b = readAll(in, Integer.MAX_VALUE); } catch (IOException e) { throw new Failed(e.getMessage()); } reply(out, "200 OK", "text/html; charset=utf-8", WEB_CSP, b); }
+            else if (path.equals("api/web")) { File f = new File(dir, "phone.html"); if (!f.isFile()) throw new Failed("none"); try (InputStream in = new FileInputStream(f)) { long n = f.length(); head(out, "200 OK", "text/html; charset=utf-8", WEB_CSP, n); copy(in, out, n); out.flush(); } }
             else if (path.equals("api/events")) events(out);
             else asset(path, out);
             return;
@@ -213,7 +219,7 @@ final class Core {
             case "api/partsend": { String[] p = r.text(400).split("\n", 2); text(out, screens.sendParts(p[0], p.length > 1 ? p[1] : "")); break; }
             case "api/check": json(out, Net.check(r.text(8192).trim())); break;
             case "api/prepare": prepared = split(r.text(50 << 20)); web = false; video = null; text(out, ""); break;
-            case "api/webfile": { String t = r.text(60 << 20); try { writeSafely("phone.html", utf8(t)); } catch (IOException e) { throw new Failed(e.getMessage()); } web = true; video = null; text(out, ""); break; }
+            case "api/webfile": { if (r.body.left > 200 << 20) throw new Failed("too long"); try { writeSafely("phone.html", r.body, r.body.left); } catch (IOException e) { throw new Failed(e.getMessage()); } web = true; video = null; text(out, ""); break; }
             case "api/import": try { text(out, Pack.read(this, r.body)); } catch (IOException e) { throw new Failed(e.getMessage()); } break;
             case "api/screens": text(out, Screens.find(r.text(300).trim())); break;
             case "api/pair": { String[] p = r.text(300).split("\n", 2); text(out, Screens.pair(p[0], p.length > 1 ? p[1] : "")); break; }
@@ -238,9 +244,11 @@ final class Core {
     private volatile boolean web;
     private volatile File video;
     File shared() { return new File(dir, "share"); }
+    /** Whether a file of this name may be shared: any letters and "06.00", but no folders. */
+    static boolean shareable(String n) { return n != null && n.length() <= 200 && utf8(n).length <= 250 && n.matches("[^./\\\\\\p{Cntrl}][^/\\\\\\p{Cntrl}]*\\.(mp4|jpg|png)"); }
     /** Keeps a video made on the page, to be saved or shared. "1name" clears the ones before, "0name" adds to them. */
     private void keepVideo(String query, Body body) throws IOException {
-        String name = java.net.URLDecoder.decode(query.replace("+", "%2B"), "UTF-8"); if (!name.matches("[01][\\w][\\w \\-]{0,90}\\.(mp4|jpg)")) throw new IOException("name");
+        String name = java.net.URLDecoder.decode(query.replace("+", "%2B"), "UTF-8"); if (!name.matches("(?s)[01].*") || !shareable(name.substring(1))) throw new IOException("name");
         File d = shared(); d.mkdirs(); File[] old = d.listFiles(); if (name.charAt(0) == '1' && old != null) for (File f : old) f.delete();
         File f = new File(d, name.substring(1)); long size = body.left; boolean done = false;
         try (OutputStream o = new FileOutputStream(f)) { done = copy(body, o, size) == size; } finally { if (!done) f.delete(); }
@@ -256,7 +264,7 @@ final class Core {
 
     private void asset(String name, OutputStream out) throws IOException {
         String f = name.isEmpty() ? (mode().equals("screen") ? "viewer.html" : "designer.html") : name;
-        String kind = f.endsWith(".html") ? "text/html; charset=utf-8" : f.endsWith(".js") ? "text/javascript; charset=utf-8" : f.equals("licenses.txt") ? "text/plain; charset=utf-8" : f.endsWith(".css") ? "text/css" : f.endsWith(".svg") ? "image/svg+xml" : f.endsWith(".otf") ? "font/otf" : f.endsWith(".ttf") ? "font/ttf" : f.endsWith(".woff2") ? "font/woff2" : null;
+        String kind = f.endsWith(".html") ? "text/html; charset=utf-8" : f.endsWith(".js") ? "text/javascript; charset=utf-8" : f.equals("licenses.txt") ? "text/plain; charset=utf-8" : f.endsWith(".css") ? "text/css" : f.endsWith(".svg") ? "image/svg+xml" : f.endsWith(".woff2") ? "font/woff2" : null;
         if (kind == null || f.contains("/") || f.contains("..")) { none(out, "404 Not Found"); return; }
         if (name.isEmpty()) parts.starting(mode().equals("screen") ? "screen" : "board");
         byte[] b = parts.file(f); if (b == null) try (InputStream in = assets.open(f)) { b = readAll(in, 20 << 20); } catch (IOException e) { none(out, "404 Not Found"); return; }
@@ -281,11 +289,12 @@ final class Core {
     }
     private void events(OutputStream out) throws IOException {
         out.write(utf8("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n\n")); out.flush();
-        for (int seen = shows.get(), told = notices.get(), quiet = 1, was = renewed.get(); ; quiet++) {
+        for (int seen = shows.get(), told = notices.get(), was = renewed.get(); ; ) {
+            synchronized (bell) { if (shows.get() == seen && notices.get() == told && renewed.get() == was) try { bell.wait(2000); } catch (InterruptedException e) { return; } }
             if (renewed.get() != was) { out.write(utf8("event: part\ndata: 1\n\n")); out.flush(); return; }
-            pause(250); int now = shows.get(), n = notices.get();
+            int now = shows.get(), n = notices.get(); if (n == told && now == seen) out.write(utf8(":\n\n"));
             if (n != told) { told = n; out.write(utf8("event: notice\ndata: 1\n\n")); }
-            if (now != seen) { seen = now; out.write(utf8("event: show\ndata: 1\n\n")); } else if (quiet % 8 == 0) out.write(utf8(":\n\n"));
+            if (now != seen) { seen = now; out.write(utf8("event: show\ndata: 1\n\n")); }
             out.flush();
         }
     }

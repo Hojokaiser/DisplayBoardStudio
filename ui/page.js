@@ -43,7 +43,8 @@ function motion(e, secs, show) {
   if (x) { var at = e.till ? Math.max(m.start + .1, +e.till) : e.leave ? m.start + +e.leave : Math.max(m.start + .3, secs - x[2] * k); m.exit = css('x-' + x[0], x[2] * k, x[3], at); }
   return m;
 }
-function leaves(s) { return s.type === 'page' && (s.els || []).some(function (e) { return e.exit; }); }
+// Whether something on this page goes away again before the page does: then it must be drawn anew for its next round.
+function leaves(s) { return s.type === 'page' && (s.els || []).some(function (e) { return e.exit || e.till || (e.steps && e.steps.length && !e.again && e.steps[e.steps.length - 1].see === 0); }); }
 function two(n) { return ('0' + n).slice(-2); }
 function clockText(e, now) {
   var DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -104,8 +105,8 @@ function fillNow(body, e, show, playing, tall) { coin = show.currency;
       p.setAttribute('d', d); c.appendChild(p);
     }
   } else if (e.type !== 'box') {
-    var list = { menu: drawMenu, numbers: drawNumbers, workload: drawWorkload, servers: drawServers }[e.type](e, tall || e.w < 60);
-    c = h('div.e-list.s-fitbox', null, list || h('div.s-empty', null, 'Nothing here yet.'));
+    var draw = { menu: drawMenu, numbers: drawNumbers, workload: drawWorkload, servers: drawServers }[e.type];
+    c = draw ? h('div.e-list.s-fitbox', null, draw(e, tall || e.w < 60) || h('div.s-empty', null, 'Nothing here yet.')) : playing ? null : h('div.e-none', null, 'From a newer version');
   }
   body.textContent = ''; if (c) body.appendChild(c);
 }

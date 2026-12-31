@@ -9,7 +9,7 @@ import java.util.*;
 
 /** Parts of the app that can be updated one at a time. The same rules and files as src/parts.rs. */
 final class Parts {
-    private static final int API = 3;
+    private static final int API = 4;
     static final int MOST = 3 << 20;
     private static final class Known { String id, on, name; int version; List<String> files; }
     private static final class Part { String id, note; int version; String[] needs; final Map<String, byte[]> files = new HashMap<>(); }
@@ -31,8 +31,9 @@ final class Parts {
     private boolean signed(byte[] all, int from, byte[] sign) {
         try {
             if (key.length != 65 || sign.length != 64) return false;
-            AlgorithmParameters a = AlgorithmParameters.getInstance("EC"); a.init(new ECGenParameterSpec("secp256r1"));
-            PublicKey k = KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(new ECPoint(new BigInteger(1, Arrays.copyOfRange(key, 1, 33)), new BigInteger(1, Arrays.copyOfRange(key, 33, 65))), a.getParameterSpec(ECParameterSpec.class)));
+            // The curve P-256, in the way that Android 7 knows too.
+            KeyPairGenerator g = KeyPairGenerator.getInstance("EC"); g.initialize(new ECGenParameterSpec("secp256r1")); ECParameterSpec curve = ((java.security.interfaces.ECPublicKey) g.generateKeyPair().getPublic()).getParams();
+            PublicKey k = KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(new ECPoint(new BigInteger(1, Arrays.copyOfRange(key, 1, 33)), new BigInteger(1, Arrays.copyOfRange(key, 33, 65))), curve));
             // Java wants the two numbers of the signature in DER.
             byte[] r = new BigInteger(1, Arrays.copyOf(sign, 32)).toByteArray(), s = new BigInteger(1, Arrays.copyOfRange(sign, 32, 64)).toByteArray();
             ByteArrayOutputStream d = new ByteArrayOutputStream(); d.write(0x30); d.write(r.length + s.length + 4); d.write(2); d.write(r.length); d.write(r, 0, r.length); d.write(2); d.write(s.length); d.write(s, 0, s.length);

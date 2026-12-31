@@ -1,6 +1,6 @@
 ; The .paf.exe: installs into a PortableApps folder. Writes nothing to the registry.
 ; The PortableApps.com menu starts it with /DESTINATION="X:\PortableApps\", and with /AUTOCLOSE=true or /SILENT=true when it asks nothing.
-Target amd64-unicode
+Target x86-unicode
 SetCompressor /SOLID lzma
 !include MUI2.nsh
 !include FileFunc.nsh

@@ -92,20 +92,27 @@ function screensPart(d) {
   function print(show) {
     var t = JSON.stringify(show, function (k, v) { if (k === 'last' || k === 'x0' || k === 'tillId') return undefined; if (v && v.data && v.data.key) { v = Object.assign({}, v); delete v[v.data.key]; } return v; }), n = 5381; for (var i = 0; i < t.length; i++) n = (n * 33 ^ t.charCodeAt(i)) >>> 0; return n.toString(36) + t.length;
   }
+  // One board after another to each screen, so that the one sent last is the one that stays. Gives 'ok', 'key', 'failed', or 'gone' if the screen was forgotten.
+  var line = {}, onWay = {};
   function send(id, show) {
-    var k = known()[id]; show = show || d.show();
-    return host.send(k.addr, k.key, withLock(show), mediaOf(show)).then(function (r) { if (r === 'key') stat[id] = { state: 'key' }; if (r === 'ok') { k.board = show.id; k.print = print(show); d.save(); } return r; }, function () { return 'failed'; });
+    show = show || d.show(); var p = (line[id] || Promise.resolve()).then(function () { return sendNow(id, show); }); line[id] = p;
+    p.then(function () { if (line[id] === p) delete line[id]; }); return p;
+  }
+  function sendNow(id, show) {
+    var k = known()[id]; if (!k || !k.key) return 'gone'; var p = print(show); onWay[id] = show.id + p; // it may change while it is on its way
+    return host.send(k.addr, k.key, withLock(show), mediaOf(show)).then(function (r) { if (r === 'key') stat[id] = { state: 'key' }; if (r === 'ok') { k.board = show.id; k.print = p; d.save(); } return r; }, function () { return 'failed'; }).then(function (r) { delete onWay[id]; return r; });
   }
   function list(names) { return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]; }
 
   function dialog() {
     var staff = d.role() === 'staff', show = d.show(), empty = !flowOrder(show).length, rows = {}, box = h('div.screens'), result = h('div.result', { role: 'status' }), all = h('button.primary.all'), near = h('div');
-    var busy = false, drawn = '';
+    var going = {}, done1 = {}, drawn = ''; // the screens that are being sent to, and what came of those since then
     function sendTo(list1) {
-      if (busy) return; busy = true; result.className = 'result'; result.textContent = 'Sending…';
-      Promise.all(list1.map(function (id) { rows[id].note.textContent = 'Sending…'; return send(id).then(function (r) { if (rows[id]) rows[id].note.textContent = r === 'ok' ? 'Sent' : ''; return [id, r]; }); })).then(function (l) {
-        busy = false;
-        var ok = l.filter(function (x) { return x[1] === 'ok'; }), no = l.filter(function (x) { return x[1] !== 'ok'; }).map(function (x) { return name(x[0]); });
+      list1 = list1.filter(function (id) { return !going[id]; }); if (!list1.length) return; if (!Object.keys(going).length) done1 = {};
+      list1.forEach(function (id) { going[id] = true; }); result.className = 'result'; result.textContent = 'Sending…';
+      Promise.all(list1.map(function (id) { rows[id].note.textContent = 'Sending…'; return send(id).then(function (r) { delete going[id]; if (r !== 'gone') done1[id] = r; if (rows[id]) rows[id].note.textContent = r === 'ok' ? 'Sent' : ''; }); })).then(function () {
+        if (Object.keys(going).length) return; // the last one says how it went
+        var l = Object.keys(done1).filter(function (id) { return known()[id]; }).map(function (id) { return [id, done1[id]]; }), ok = l.filter(function (x) { return x[1] === 'ok'; }), no = l.filter(function (x) { return x[1] !== 'ok'; }).map(function (x) { return name(x[0]); });
         result.className = 'result ' + (no.length ? 'bad' : 'good');
         result.textContent = (ok.length ? 'Sent to ' + (ok.length === 1 ? name(ok[0][0]) : ok.length + ' screens') + '. ' : '') + (no.length ? list(no) + ' did not get it and still ' + (no.length === 1 ? 'shows' : 'show') + ' the old board. Send again when ' + (no.length === 1 ? 'it is' : 'they are') + ' back.' : '');
         askAll().then(draw);
@@ -115,7 +122,7 @@ function screensPart(d) {
       note.textContent = 'Connecting…'; note.className = 'note';
       return host.pair(addr, code.replace(/\D/g, '')).then(function (r) {
         if (!/^[0-9a-f]{64}$/.test(r)) { note.textContent = r === 'wrong' ? 'That code isn’t right. Look at the screen again, it may have changed.' : 'The screen didn’t answer.'; note.className = 'note bad'; return; }
-        var old = known()[id] || {}; known()[id] = { name: (found[id] || old).name || 'Screen', addr: addr, key: r, seen: Date.now() }; delete stat[id]; d.save(); syncWatch(false); said.textContent = '';
+        var old = known()[id] || {}; known()[id] = Object.assign({}, old, { name: (found[id] || old).name || 'Screen', addr: addr, key: r, seen: Date.now() }); delete known()[id].print; delete stat[id]; d.save(); syncWatch(false); said.textContent = '';
         draw(); askOne(id).then(function () { draw(); if (!empty) sendTo([id]); });
       });
     }
@@ -278,5 +285,5 @@ function screensPart(d) {
   var board = managePart({ d: d, ids: ids, known: known, found: found, stat: stat, name: name, alerts: alerts, word: word, find: find, askAll: askAll, askOne: askOne, send: send, print: print, sizeText: sizeText, seen: seen, fits: fits, more: more, notices: notices, sync: syncWatch, list: list, phone: function (on) { return syncWatch(on); } });
   function manage() { if (d.dialog.close) d.dialog.close(); board.open(); }
   setInterval(poll, 30000);
-  return { print: print, send: send, having: function (show) { var p = print(show); return ids().filter(function (id) { return known()[id].board === show.id && known()[id].print === p; }); }, manage: manage, back: board.close, dialog: dialog, notices: notices, staff: staff, flag: flag, poll: poll, sync: syncWatch, any: function () { return ids().length > 0; }, count: function () { return ids().length; } };
+  return { print: print, send: send, having: function (show) { var p = print(show); return ids().filter(function (id) { return onWay[id] === show.id + p || (known()[id].board === show.id && known()[id].print === p); }); }, manage: manage, back: board.close, dialog: dialog, notices: notices, staff: staff, flag: flag, poll: poll, sync: syncWatch, any: function () { return ids().length > 0; }, count: function () { return ids().length; } };
 }

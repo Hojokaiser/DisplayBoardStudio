@@ -9,11 +9,14 @@ mod bsfx;
 mod install;
 mod net;
 mod pack;
+mod page;
 mod parts;
 mod seal;
 mod screens;
 mod stats;
 mod till;
+#[cfg(windows)]
+mod win;
 mod window;
 
 use std::collections::HashSet;
@@ -22,7 +25,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub struct App {
@@ -41,11 +44,18 @@ pub struct App {
     pub parts: parts::Parts,
     /// Goes up when another device brought new parts.
     pub renewed: AtomicU64,
+    bell: (Mutex<()>, Condvar),
 }
 
 impl App {
     /// "board", "screen", or "" until someone has chosen.
     pub fn mode(&self) -> String { fs::read_to_string(self.dir.join("mode")).unwrap_or_default() }
+    /// Counts one more of `shows`, `notices` or `renewed` and tells the pages at once.
+    pub fn tell(&self, what: &AtomicU64) {
+        let _g = self.bell.0.lock().unwrap();
+        what.fetch_add(1, SeqCst);
+        self.bell.1.notify_all();
+    }
     fn listen_if_screen(self: &Arc<App>) {
         if seal::genuine() && self.mode() == "screen" && !self.listening.swap(true, SeqCst) { screens::listen(self); }
     }
@@ -64,14 +74,25 @@ pub fn random_hex(chars: usize) -> String {
     s
 }
 
+/// Runs something beside the rest. If the system has no room for that now, it is left out.
+pub fn apart(f: impl FnOnce() + Send + 'static) { let _ = std::thread::Builder::new().spawn(f); }
+
 /// Writes a file so that a power cut leaves either the old or the new one.
-pub fn write_safely(path: &Path, data: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("new");
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(tmp, path)
+pub fn write_safely(path: &Path, data: &[u8]) -> io::Result<()> { put_safely(path, |f| f.write_all(data)) }
+pub fn put_safely(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.new", LAST.fetch_add(1, SeqCst)));
+    let done = fs::File::create(&tmp).and_then(|mut f| { fill(&mut f)?; f.sync_all() }).and_then(|()| {
+        // On Windows a virus scanner may hold the old file for a moment.
+        for _ in 0..if cfg!(windows) { 40 } else { 0 } {
+            if fs::rename(&tmp, path).is_ok() { return Ok(()); }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        fs::rename(&tmp, path)
+    });
+    if done.is_err() { let _ = fs::remove_file(&tmp); }
+    done
 }
 
 fn data_dir() -> PathBuf {
@@ -165,9 +186,40 @@ impl Request {
     }
 }
 
+/// Hands every connection to a thread of its own, at most so many at once.
+pub fn accept(server: TcpListener, most: usize, answer: impl Fn(&TcpStream) + Send + Sync + 'static) {
+    let all = Arc::new((answer, AtomicUsize::new(0)));
+    for s in server.incoming() {
+        let Ok(s) = s else { std::thread::sleep(Duration::from_millis(100)); continue };
+        if all.1.load(SeqCst) >= most { continue; }
+        let all = all.clone();
+        all.1.fetch_add(1, SeqCst);
+        // Without a thread for it, the connection just closes.
+        let one = Busy(all);
+        apart(move || (one.0.0)(&s));
+    }
+}
+struct Busy<T>(Arc<(T, AtomicUsize)>);
+impl<T> Drop for Busy<T> { fn drop(&mut self) { self.0.1.fetch_sub(1, SeqCst); } }
+
+/// Reads one request, has it answered, and takes in what is still being sent: hanging up on that would lose the answer.
+pub fn serve(s: &TcpStream, answer: impl FnOnce(&mut Request) -> io::Result<()>) {
+    let _ = s.set_nodelay(true);
+    let Some(mut req) = Request::read(s) else { return };
+    if answer(&mut req).is_err() || req.body.limit() == 0 { return; }
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+    let (start, mut left, mut buf) = (Instant::now(), 256usize << 20, vec![0u8; 65536]);
+    while start.elapsed() < Duration::from_secs(5) && left > 0 {
+        match req.body.read(&mut buf) { Ok(n) if n > 0 => left = left.saturating_sub(n), _ => break }
+    }
+}
+
 pub fn reply(mut out: &TcpStream, status: &str, kind: &str, extra: &str, body: &[u8]) -> io::Result<()> {
-    write!(out, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-        X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{extra}\r\n", body.len())?;
+    // In one piece: a header written bit by bit can be held back for a while on its way.
+    let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
+        X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{extra}\r\n", body.len());
+    out.write_all(head.as_bytes())?;
     out.write_all(body)
 }
 pub fn ok_text(out: &TcpStream, body: &str) -> io::Result<()> {
@@ -186,79 +238,11 @@ pub fn json(s: &str) -> String {
     o + "\""
 }
 
-const CSP: &str = "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'\r\n";
-
 /// The phone version while someone looks at it here: its own scripts, but no way to this server.
 const WEB_CSP: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; frame-ancestors 'self'; sandbox allow-scripts\r\n";
 fn web_name(encoded: &str) -> String {
     let safe: String = encoded.replace("%20", " ").chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).collect();
     if safe.ends_with(".html") { safe } else { "menu.html".into() }
-}
-
-fn asset(mode: &str, name: &str) -> Option<(&'static str, &'static [u8])> {
-    const JS: &str = "text/javascript; charset=utf-8";
-    macro_rules! ui { ($f:literal) => { include_bytes!(concat!("../ui/", $f)) as &[u8] }; }
-    Some(match name {
-        "" => ("text/html; charset=utf-8", match mode { "screen" => ui!("viewer.html"), _ => ui!("designer.html") }),
-        "app.css" => ("text/css", ui!("app.css")),
-        "slides.css" => ("text/css", ui!("slides.css")),
-        "data.js" => (JS, ui!("data.js")),
-        "host.js" => (JS, ui!("host.js")),
-        "qr.js" => (JS, ui!("qr.js")),
-        "credit.js" => (JS, ui!("credit.js")),
-        "page.js" => (JS, ui!("page.js")),
-        "slides.js" => (JS, ui!("slides.js")),
-        "player.js" => (JS, ui!("player.js")),
-        "lock.js" => (JS, ui!("lock.js")),
-        "cutout.js" => (JS, ui!("cutout.js")),
-        "effects.js" => (JS, ui!("effects.js")),
-        "looks.js" => (JS, ui!("looks.js")),
-        "photo.js" => (JS, ui!("photo.js")),
-        "share.js" => (JS, ui!("share.js")),
-        "mp4.js" => (JS, ui!("mp4.js")),
-        "video.js" => (JS, ui!("video.js")),
-        "order.js" => (JS, ui!("order.js")),
-        "inline.js" => (JS, ui!("inline.js")),
-        "billboard.js" => (JS, ui!("billboard.js")),
-        "about.js" => (JS, ui!("about.js")),
-        "formats.js" => (JS, ui!("formats.js")),
-        "campaign.js" => (JS, ui!("campaign.js")),
-        "till.js" => (JS, ui!("till.js")),
-        "many.js" => (JS, ui!("many.js")),
-        "studio.js" => (JS, ui!("studio.js")),
-        "props.js" => (JS, ui!("props.js")),
-        "steps.js" => (JS, ui!("steps.js")),
-        "choice.js" => (JS, ui!("choice.js")),
-        "watch.js" => (JS, ui!("watch.js")),
-        "manage.js" => (JS, ui!("manage.js")),
-        "templates.js" => (JS, ui!("templates.js")),
-        "free.js" => (JS, ui!("free.js")),
-        "web.js" => (JS, ui!("web.js")),
-        "web.css" => ("text/css", ui!("web.css")),
-        "screens.js" => (JS, ui!("screens.js")),
-        "boot.js" => (JS, ui!("boot.js")),
-        "updates.js" => (JS, ui!("updates.js")),
-        "schedule.js" => (JS, ui!("schedule.js")),
-        "designer.js" => (JS, ui!("designer.js")),
-        "viewer.js" => (JS, ui!("viewer.js")),
-        "licenses.txt" => ("text/plain; charset=utf-8", ui!("licenses.txt")),
-        "icon.svg" => ("image/svg+xml", ui!("icon.svg")),
-        "OpenSans-Regular.woff2" => ("font/woff2", ui!("OpenSans-Regular.woff2")),
-        "OpenSans-Bold.woff2" => ("font/woff2", ui!("OpenSans-Bold.woff2")),
-        "OpenSans-Italic.woff2" => ("font/woff2", ui!("OpenSans-Italic.woff2")),
-        "SourceSerif4-Regular.woff2" => ("font/woff2", ui!("SourceSerif4-Regular.woff2")),
-        "SourceSerif4-Bold.woff2" => ("font/woff2", ui!("SourceSerif4-Bold.woff2")),
-        "SourceSerif4-Italic.woff2" => ("font/woff2", ui!("SourceSerif4-Italic.woff2")),
-        "Caladea-Regular.ttf" => ("font/ttf", ui!("Caladea-Regular.ttf")),
-        "Caladea-Bold.ttf" => ("font/ttf", ui!("Caladea-Bold.ttf")),
-        "Caladea-Italic.ttf" => ("font/ttf", ui!("Caladea-Italic.ttf")),
-        "SourceCodePro-Regular.woff2" => ("font/woff2", ui!("SourceCodePro-Regular.woff2")),
-        "SourceCodePro-Semibold.woff2" => ("font/woff2", ui!("SourceCodePro-Semibold.woff2")),
-        "Inter-Regular.otf" => ("font/otf", ui!("Inter-Regular.otf")),
-        "Inter-SemiBold.otf" => ("font/otf", ui!("Inter-SemiBold.otf")),
-        "Inter-ExtraBold.otf" => ("font/otf", ui!("Inter-ExtraBold.otf")),
-        _ => return None,
-    })
 }
 
 fn send_media(app: &App, name: &str, range: Option<&str>, mut out: &TcpStream) -> io::Result<()> {
@@ -278,37 +262,29 @@ fn send_media(app: &App, name: &str, range: Option<&str>, mut out: &TcpStream) -
         }
         part = true;
     }
-    write!(out, "HTTP/1.1 {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n\
-        Cache-Control: private, max-age=86400\r\nConnection: close\r\n", if part { "206 Partial Content" } else { "200 OK" }, to - from)?;
-    if part {
-        write!(out, "Content-Range: bytes {from}-{}/{size}\r\n", to - 1)?;
-    }
-    out.write_all(b"\r\n")?;
+    let place = if part { format!("Content-Range: bytes {from}-{}/{size}\r\n", to - 1) } else { String::new() };
+    let head = format!("HTTP/1.1 {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n\
+        Cache-Control: private, max-age=86400\r\nConnection: close\r\n{place}\r\n", if part { "206 Partial Content" } else { "200 OK" }, to - from);
+    out.write_all(head.as_bytes())?;
     f.seek(SeekFrom::Start(from))?;
     io::copy(&mut f.take(to - from), &mut out)?;
     Ok(())
 }
 
 fn events(app: &App, mut out: &TcpStream) -> io::Result<()> {
-    write!(out, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n\n")?;
-    let (mut seen, mut told, mut quiet) = (app.shows.load(SeqCst), app.notices.load(SeqCst), 0);
-    let renewed = app.renewed.load(SeqCst);
+    out.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nretry: 1000\n\n")?;
+    let now = || (app.shows.load(SeqCst), app.notices.load(SeqCst), app.renewed.load(SeqCst));
+    let mut told = now();
     loop {
-        std::thread::sleep(Duration::from_millis(250));
-        let now = app.shows.load(SeqCst);
-        let notices = app.notices.load(SeqCst);
-        quiet += 1;
-        if app.renewed.load(SeqCst) != renewed { return out.write_all(b"event: part\ndata: 1\n\n"); }
-        if notices != told {
-            told = notices;
-            out.write_all(b"event: notice\ndata: 1\n\n")?;
-        }
-        if now != seen {
-            seen = now;
-            out.write_all(b"event: show\ndata: 1\n\n")?;
-        } else if quiet % 8 == 0 {
-            out.write_all(b":\n\n")?;
-        }
+        // Sleeps until something happens. Every two seconds it looks whether the page is still there.
+        drop(app.bell.1.wait_timeout_while(app.bell.0.lock().unwrap(), Duration::from_secs(2), |_| now() == told));
+        let new = now();
+        if new.2 != told.2 { return out.write_all(b"event: part\ndata: 1\n\n"); }
+        let mut text = String::new();
+        if new.1 != told.1 { text += "event: notice\ndata: 1\n\n"; }
+        if new.0 != told.0 { text += "event: show\ndata: 1\n\n"; }
+        told = new;
+        out.write_all(if text.is_empty() { b":\n\n" } else { text.as_bytes() })?;
     }
 }
 
@@ -317,8 +293,7 @@ fn file_name(encoded: &str) -> String {
     if safe.ends_with(".displayboard") { safe } else { "board.displayboard".into() }
 }
 
-fn handle(app: &Arc<App>, out: &TcpStream, port: u16) -> io::Result<()> {
-    let Some(mut req) = Request::read(out) else { return Ok(()) };
+fn handle(app: &Arc<App>, req: &mut Request, out: &TcpStream, port: u16) -> io::Result<()> {
     let host = req.header("host").unwrap_or("").to_string();
     let inside = req.path.strip_prefix('/').and_then(|p| p.strip_prefix(app.token.as_str())).and_then(|p| p.strip_prefix('/')).map(str::to_string);
     let (Some(path), true) = (inside, host == format!("127.0.0.1:{port}")) else {
@@ -328,7 +303,7 @@ fn handle(app: &Arc<App>, out: &TcpStream, port: u16) -> io::Result<()> {
     if req.method == "POST" && req.header("origin").is_some_and(|o| o != format!("http://{host}")) {
         return reply(out, "403 Forbidden", "text/plain", "", b"");
     }
-    if !seal::genuine() { return reply(out, "200 OK", "text/html; charset=utf-8", CSP, seal::CHANGED.as_bytes()); }
+    if !seal::genuine() { return page::changed(out); }
     let failed = |e: &str| reply(out, "502 Bad Gateway", "text/plain; charset=utf-8", "", e.as_bytes());
     let (route, query) = path.split_once('?').unwrap_or((&path, ""));
     let file = app.dir.join(match query { "screen" => "screen.json", "notices" => "notices", _ => "shows.json" });
@@ -381,8 +356,9 @@ fn handle(app: &Arc<App>, out: &TcpStream, port: u16) -> io::Result<()> {
             let (files, show) = app.prepared.lock().unwrap().clone();
             let (head, size) = match pack::head(app, &files, &show) { Ok(h) => h, Err(e) => return failed(&e.to_string()) };
             let mut w = out;
-            write!(w, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-                Content-Disposition: attachment; filename=\"{}\"\r\n\r\n", file_name(&r[11..]))?;
+            let top = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nConnection: close\r\nCache-Control: no-store\r\n\
+                Content-Disposition: attachment; filename=\"{}\"\r\n\r\n", file_name(&r[11..]));
+            w.write_all(top.as_bytes())?;
             pack::write(app, &head, &files, &mut w)
         }
         ("POST", "api/import") => match pack::read(app, &mut req.body) { Ok(show) => ok_text(out, &show), Err(e) => failed(&e.to_string()) },
@@ -430,7 +406,7 @@ fn handle(app: &Arc<App>, out: &TcpStream, port: u16) -> io::Result<()> {
             *app.last_page.lock().unwrap() = Instant::now();
             r
         }
-        (_, r) if r == "api/bsfx" || r.starts_with("api/bsfx/") => bsfx::answer(app, r, query, &mut req, out),
+        (_, r) if r == "api/bsfx" || r.starts_with("api/bsfx/") => bsfx::answer(app, r, query, req, out),
         ("GET", "api/parts") => ok_text(out, &app.parts.list()),
         ("GET", "api/trial") => ok_text(out, if app.parts.on_trial() { "1" } else { "" }),
         ("POST", "api/works") => { app.parts.works(if app.mode() == "screen" { "screen" } else { "board" }); ok_text(out, "") }
@@ -443,14 +419,7 @@ fn handle(app: &Arc<App>, out: &TcpStream, port: u16) -> io::Result<()> {
         ("POST", "api/partback") => { let id = req.text(40)?; app.parts.undo(&id); ok_text(out, "") }
         ("POST", "api/partsend") => { let t = req.text(400)?; let (addr, key) = t.split_once('\n').unwrap_or((&t, "")); ok_text(out, &screens::send_parts(app, addr, key)) }
         ("GET", "api/ping") => { window::open(app, &format!("http://127.0.0.1:{port}/{}/", app.token)); ok_text(out, "Display Board Studio") }
-        ("GET", name) => match asset(&app.mode(), name) {
-            Some((kind, body)) => {
-                if name.is_empty() { app.parts.starting(if app.mode() == "screen" { "screen" } else { "board" }); }
-                let new = app.parts.asset(name);
-                reply(out, "200 OK", kind, if name.is_empty() { CSP } else { "" }, new.as_ref().map_or(body, |b| b.as_slice()))
-            }
-            None => reply(out, "404 Not Found", "text/plain", "", b""),
-        },
+        ("GET", name) => page::send(app, name, out),
         _ => reply(out, "405 Method Not Allowed", "text/plain", "", b""),
     }
 }
@@ -462,7 +431,7 @@ fn already_open(running: &Path) -> bool {
     let Ok(port) = port.parse::<u16>() else { return false };
     let Ok(mut s) = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(700)) else { return false };
     let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-    let _ = write!(s, "GET /{token}/api/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    let _ = s.write_all(format!("GET /{token}/api/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes());
     let mut answer = String::new();
     let _ = s.take(2000).read_to_string(&mut answer);
     answer.ends_with("Display Board Studio")
@@ -486,7 +455,7 @@ pub fn run() {
     let port = listener.local_addr().unwrap().port();
     let app = Arc::new(App {
         token: random_hex(40), shows: AtomicU64::new(0), notices: AtomicU64::new(0), pages: AtomicUsize::new(0), last_page: Mutex::new(Instant::now()),
-        prepared: Default::default(), screen: Mutex::new(screens::Screen::load(&dir)), write: Mutex::new(()), listening: AtomicBool::new(false), parts: parts::Parts::load(&dir), renewed: AtomicU64::new(0), dir,
+        prepared: Default::default(), screen: Mutex::new(screens::Screen::load(&dir)), write: Mutex::new(()), listening: AtomicBool::new(false), parts: parts::Parts::load(&dir), renewed: AtomicU64::new(0), bell: Default::default(), dir,
     });
     let _ = fs::remove_file(&running);
     #[cfg(unix)]
@@ -500,12 +469,7 @@ pub fn run() {
     let url = format!("http://127.0.0.1:{port}/{}/", app.token);
     {
         let app = app.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let app = app.clone();
-                std::thread::spawn(move || { let _ = handle(&app, &stream, port); });
-            }
-        });
+        std::thread::spawn(move || accept(listener, 500, move |stream| serve(stream, |req| handle(&app, req, stream, port))));
     }
     if std::env::args().any(|a| a == "--no-window") {
         println!("{url}");

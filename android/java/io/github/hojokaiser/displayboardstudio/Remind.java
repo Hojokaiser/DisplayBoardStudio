@@ -18,7 +18,7 @@ public final class Remind extends BroadcastReceiver {
         }
         memory(c).edit().putLong("last", now).apply();
         AlarmManager a = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE); PendingIntent i = PendingIntent.getBroadcast(c, 0, new Intent(c, Remind.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        if (next == Long.MAX_VALUE) a.cancel(i); else a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, i);
+        if (next == Long.MAX_VALUE) a.cancel(i); else if (Build.VERSION.SDK_INT < 31) a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, i); else a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, i); // to the minute needs a permission since Android 12
     }
     @SuppressWarnings("deprecation") private static void tell(Context c, String id, String name) {
         NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE); Notification.Builder b;

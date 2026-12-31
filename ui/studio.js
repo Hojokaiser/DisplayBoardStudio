@@ -185,6 +185,8 @@ function studioPart(d) {
   function sift(panel, t) {
     t = t.trim().toLowerCase(); panel.classList.toggle('sifted', !!t);
     [].forEach.call(panel.querySelectorAll('.form .f,.form .check'), function (n) { var own = (n.firstChild && n.firstChild.tagName === 'SPAN' ? n.firstChild.textContent : n.textContent).toLowerCase(); n.classList.toggle('hit', !!t && own.indexOf(t) >= 0); });
+    [].forEach.call(panel.querySelectorAll('.has'), function (n) { n.classList.remove('has'); }); // what a found thing is in
+    [].forEach.call(panel.querySelectorAll('.hit'), function (n) { while ((n = n.parentNode) && n !== panel) n.classList.add('has'); });
     if (t) [].forEach.call(panel.querySelectorAll('.form details'), function (n) { if (n.querySelector('.hit')) n.open = true; });
   }
   return { tabs: tabs, side: side, fill: function () { if (refill) refill.fill(); }, arm: arm, armed: function () { return armed; }, outline: outline, zoomed: zoomed, setZoom: setZoom, zoomBy: zoomBy, wheel: wheel, rulers: rulers, status: status, menu: menu, shut: shut, aligners: aligners, able: able, sift: sift };

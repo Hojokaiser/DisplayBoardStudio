@@ -101,12 +101,11 @@ function inlinePart(d) {
   }
   function pickList(l, v, tip, fn) { return h('select', { title: tip, 'aria-label': tip, onchange: fn }, l.map(function (x) { return h('option', { value: x[0], selected: x[0] === v }, x[1]); })); }
   function paint(stage, c) { if (!c) return ''; if (c[0] === '#') return c; var s = stage.querySelector('.slide'); return s ? getComputedStyle(s).getPropertyValue('--' + c) : ''; }
-  function closePop() { if (!pop) return; document.removeEventListener('pointerdown', pop.out, true); pop.n.remove(); pop = null; }
+  function closePop() { if (!pop) return; document.removeEventListener('pointerdown', pop.out, true); document.removeEventListener('keydown', pop.key, true); pop.n.remove(); pop = null; }
   function open(by, body) {
     closePop(); var r = (by && by.isConnected ? by : $bar).getBoundingClientRect(), n = h('div.pop', null, body); document.body.appendChild(n);
     n.style.left = Math.max(6, Math.min(r.left, window.innerWidth - n.offsetWidth - 6)) + 'px'; n.style.top = Math.max(6, r.bottom + 8 + n.offsetHeight > window.innerHeight ? r.top - n.offsetHeight - 8 : r.bottom + 8) + 'px';
-    pop = { n: n, out: function (e) { if (!n.contains(e.target)) closePop(); } }; document.addEventListener('pointerdown', pop.out, true);
-    n.onkeydown = function (e) { if (e.key === 'Escape') { e.stopPropagation(); closePop(); } };
+    pop = { n: n, out: function (e) { if (!n.contains(e.target)) closePop(); }, key: function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePop(); } } }; document.addEventListener('pointerdown', pop.out, true); document.addEventListener('keydown', pop.key, true);
   }
   function colourPop(by, o, k) {
     var st = ctx.stage; function use(c) { closePop(); d.change(function () { if (c) o[k] = c; else delete o[k]; }); d.again(); }
