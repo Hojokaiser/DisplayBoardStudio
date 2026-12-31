@@ -10,6 +10,7 @@ here=$PWD target=$HOME/.cache/display-board-studio-build
 [ "${1:-}" = --stamp ] && date +%Y.%m.%d.%H.%M > VERSION
 [ "${1:-}" != --stamp ] || ./part.py stamp # before compiling: the numbers go into the program
 ./seal.py check # the credit file must be as its maker sealed it
+python3 packaging/components.py # the BSFX component as Luma & Sonus Studio last packed it
 mkdir -p "$target"
 python3 packaging/licenses.py "$cache" # stops if a library is not royalty-free
 flatpak run --user --no-documents-portal --filesystem="$here" --filesystem="$cache" --filesystem="$target" --env=FLATPAK_ENABLE_SDK_EXT=rust-stable \

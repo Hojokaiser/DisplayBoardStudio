@@ -6,6 +6,8 @@ const PNG=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42
 exports.S=S;
 exports.start=async function(profile){
   const srv=http.createServer((q,r)=>{let u=q.url.slice(1),b=[];q.on('data',d=>b.push(d));q.on('end',()=>{b=Buffer.concat(b);const p=u.split('?')[0];
+    // S.core: the address of a real program (http://127.0.0.1:port/secret/), which answers api/bsfx itself
+    if(S.core&&(p==='api/bsfx'||p.startsWith('api/bsfx/'))){const c=new URL(S.core);return fetch(S.core+u,{method:q.method,body:q.method==='POST'?b:undefined,headers:{Host:c.host}}).then(async x=>{r.statusCode=x.status;r.end(Buffer.from(await x.arrayBuffer()))},()=>{r.statusCode=502;r.end('connect')})}
     if(p==='api/load')return r.end(S.saved);if(p==='api/save'){S.saved=b.toString();S.saves++;return r.end()}
     if(p==='api/media')return setTimeout(()=>r.end('00000000000000aa.png'),S.mediaDelay);
     if(p.startsWith('media/')){const x=S.pic&&S.pic(p.slice(6));r.setHeader('Content-Type',x&&x[0]===255?'image/jpeg':'image/png');return r.end(x||PNG)}

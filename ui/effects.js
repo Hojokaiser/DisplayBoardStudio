@@ -129,7 +129,31 @@ var effects = (function () {
   }
 
   // ---- One picture. go: {card, stopped(), says(share)}. Gives a new canvas; the one that came in stays as it is.
+  // ---- Effects of the BSFX component (Luma & Sonus Studio's library, downloaded once): the program runs them, see src/bsfx.rs
+  // The whole picture goes at once; the library cuts it into tiles itself.
+  function byCore(look, P, from) {
+    var W = from.width, H = from.height, d = from.getContext('2d').getImageData(0, 0, W, H), head = W + ' ' + H + '\n';
+    (look.params || []).forEach(function (p) { var v = P[p.id]; v = Array.isArray(v) ? v : [typeof v === 'boolean' ? +v : p.type === 'int' ? Math.round(v) : +v]; head += p.id + ' ' + v.join(' ') + '\n'; });
+    return fetch('api/bsfx/run?' + look.core, { method: 'POST', body: new Blob([head + '\n', d.data]) }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t === 'none' || t === 'old' ? t : 'card'); });
+      return r.arrayBuffer().then(function (b) { if (b.byteLength !== W * H * 4) throw new Error('card'); var out = canvas(W, H); d.data.set(new Uint8Array(b)); out.getContext('2d').putImageData(d, 0, 0); return out; });
+    });
+  }
+  // What the component offers here: {offered, size, have, effects: [look]}. Nothing (offered "") where the program has none, as on Android.
+  function component() {
+    return fetch('api/bsfx').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (c) {
+      c = c && typeof c.offered === 'string' ? c : { offered: '', have: '', effects: [] };
+      c.effects = c.effects.filter(function (x) { return x.e && x.e.format === 'bsfx 0.1' && !LOOKS.some(function (l) { return l.id === x.e.id; }); }).map(function (x) { var l = x.e; l.core = x.name; return l; });
+      return c;
+    });
+  }
+  function get(file) { // the component, from the internet or from the same file kept somewhere
+    return fetch('api/bsfx/' + (file ? 'file' : 'get'), { method: 'POST', body: file || '' }).then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error(t); return t; }); });
+  }
+  var GOT = { sum: 'That is not the right file for these effects.', none: 'These effects are not made for this computer yet.', http: 'The effects could not be downloaded. Try again later.', write: 'There is no room to keep them.', broken: 'The download was damaged. Try again.' };
+
   function run(look, P, from, go) {
+    if (look.core) return byCore(look, P, from);
     var W = from.width, H = from.height, x = from.getContext('2d'), g = go.card && !go.card.lost ? go.card : null, own = CPU[look.id], m = look.margin; if (!g && !own) return Promise.reject(new Error('card'));
     m = m === 'all' ? Math.max(W, H) : Math.ceil(typeof m === 'string' ? P[m] : m || 0); m = Math.ceil(m / 8) * 8;
     var core = look.margin === 'all' ? m : g ? 1024 : 512, out = canvas(W, H), o = out.getContext('2d'), list = [], done = 0; if (look.margin === 'all' && W * H * 36 > 268435456) return Promise.reject(new Error('big'));
@@ -151,8 +175,8 @@ var effects = (function () {
 
   // m: the photo; done(blob, ext, fx) gets the finished one and how it was made, or nothing to go back to the original.
   function open(m, dialog, done) {
-    var was = m.fx, img = new Image(), look = was && LOOKS.filter(function (l) { return l.id === was.id; })[0] || null, P = look ? Object.assign(start(look), was.p) : {}, closed = false, card = null, view = canvas(1, 1), small, tiny, big, busy = false, more = false;
-    var note = h('p.cutnote.soft', { role: 'status' }, 'Opening the photo…'), row = h('div.fxs'), set = h('div.fxset'), use = h('button.primary', { disabled: true, onclick: save }, 'Use this'), body = h('div.effects', null, h('div.buttons', null, use, note), h('div.cutwrap', null, view), row, set);
+    var list = LOOKS, was = m.fx, img = new Image(), look = null, P = {}, closed = false, card = null, view = canvas(1, 1), small, tiny, big, busy = false, more = false;
+    var note = h('p.cutnote.soft', { role: 'status' }, 'Opening the photo…'), row = h('div.fxs'), extra = h('p.fxmore'), set = h('div.fxset'), use = h('button.primary', { disabled: true, onclick: save }, 'Use this'), body = h('div.effects', null, h('div.buttons', null, use, note), h('div.cutwrap', null, view), row, extra, set);
     view.className = 'cutview'; view.style.cursor = 'default'; view.setAttribute('role', 'img'); view.setAttribute('aria-label', 'The photo with the effect');
     body.gone = function () { closed = true; img.onload = img.onerror = null; img.src = ''; [small, tiny, view].concat([].slice.call(row.querySelectorAll('canvas'))).forEach(free); closeCard(card); card = null; };
     var close = dialog('Effects', body, true);
@@ -163,7 +187,22 @@ var effects = (function () {
       if (closed) return; if (!look) return show(small); if (busy) { more = true; return; } busy = true;
       run(look, sized(look, P, big, Math.max(small.width, small.height) / big), small, go()).then(function (c) { if (!closed) show(c); free(c); note.textContent = ''; }, fail).then(function () { busy = false; if (more) { more = false; draw(); } });
     }
-    function fail(e) { if (closed) return; note.className = 'cutnote error'; note.textContent = e.message === 'card' ? 'This effect needs a newer graphics card or browser. The others work here.' : e.message === 'big' ? 'This photo is too big for this effect.' : 'This effect did not work here.'; }
+    function fail(e) { if (closed) return; note.className = 'cutnote error'; note.textContent = e.message === 'card' ? 'This effect needs a newer graphics card or browser. The others work here.' : e.message === 'big' ? 'This photo is too big for this effect.' : e.message === 'none' ? 'This effect is not on this computer any more. Get the BSFX effects again.' : e.message === 'old' ? 'These BSFX effects need a newer Display Board Studio.' : 'This effect did not work here.'; }
+    function thumb(l) { var c = tile(l); return function () { return closed ? null : run(l, sized(l, start(l), big, 110 / big), tiny, go()).then(function (r) { if (!closed) c.getContext('2d').drawImage(r, 0, 0); free(r); }, function () { c.style.opacity = .3; }); }; }
+    function thumbs(l) { return l.map(thumb).reduce(function (q, f) { return q.then(f); }, Promise.resolve()); }
+    // The BSFX component: its effects as more tiles, or a button to get them
+    function offer(c) {
+      extra.textContent = ''; if (closed || c.have || !c.offered) return;
+      var say = h('span.soft', null, 'More effects (sepia, posterize, levels and others): BSFX effects, ' + Math.max(1, Math.round(c.size / 1e6)) + ' MB. '), pick = h('input', { type: 'file', accept: '.gz,.tgz', hidden: true });
+      function got(p) {
+        btn.disabled = from.disabled = true; say.textContent = 'Getting the BSFX effects…';
+        p.then(component).then(function (n) { if (closed) return; list = LOOKS.concat(n.effects); offer(n); thumbs(n.effects); },
+          function (e) { if (closed) return; say.textContent = (GOT[e.message] || 'There is no connection to the internet.') + ' '; btn.disabled = from.disabled = false; });
+      }
+      var btn = h('button', { onclick: function () { got(get()); } }, 'Get them'), from = h('button.quiet', { onclick: function () { pick.click(); } }, 'From a file');
+      pick.onchange = function () { if (pick.files[0]) got(get(pick.files[0])); };
+      extra.append(say, btn, ' ', from, pick);
+    }
     function pick(l, b) { look = l; P = l ? start(l) : {}; note.className = 'cutnote soft'; note.textContent = ''; mark(); knobs(); draw(); }
     function mark() { [].forEach.call(row.children, function (b) { var on = b.look === look; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); use.disabled = !look && !was; use.textContent = look || !was ? 'Use this' : 'Use the original'; }
     function tile(l) { var c = canvas(tiny.width, tiny.height), b = h('button.fx', { title: l ? l.description || '' : '', onclick: function () { pick(l); } }, c, h('span', null, l ? l.name : 'Original')); b.look = l; c.getContext('2d').drawImage(tiny, 0, 0); row.appendChild(b); return c; }
@@ -186,14 +225,15 @@ var effects = (function () {
     img.onerror = function () { note.className = 'cutnote error'; note.textContent = 'The photo could not be opened.'; };
     img.onload = function () {
       big = Math.max(img.naturalWidth, img.naturalHeight);
-      openCard(effects.slow).then(function (g) {
-        if (closed) return closeCard(g); card = g; small = copy(640); tiny = copy(110); note.textContent = ''; tile(null);
-        LOOKS.reduce(function (q, l) { var c = tile(l); return q.then(function () { return closed ? null : run(l, sized(l, start(l), big, 110 / big), tiny, go()).then(function (r) { if (!closed) c.getContext('2d').drawImage(r, 0, 0); free(r); }, function () { c.style.opacity = .3; }); }); }, Promise.resolve()).then(draw);
-        mark(); knobs(); show(small);
+      Promise.all([openCard(effects.slow), component()]).then(function (a) {
+        var g = a[0]; if (closed) return closeCard(g); card = g; small = copy(640); tiny = copy(110); note.textContent = ''; tile(null);
+        list = LOOKS.concat(a[1].effects); look = was && list.filter(function (l) { return l.id === was.id; })[0] || null; P = look ? Object.assign(start(look), was.p) : {};
+        thumbs(list).then(draw);
+        mark(); knobs(); show(small); offer(a[1]);
       });
     };
     img.src = 'media/' + (was ? was.from : m.file);
   }
-  return { open: open, run: run, start: start, sized: sized, openCard: openCard, closeCard: closeCard, own: CPU };
+  return { open: open, component: component, get: get, run: run, start: start, sized: sized, openCard: openCard, closeCard: closeCard, own: CPU };
 })();
 if (typeof module !== 'undefined') module.exports = effects;

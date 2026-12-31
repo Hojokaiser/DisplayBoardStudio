@@ -1,0 +1,20 @@
+{
+	"format": "cutblock-components",
+	"components": [
+		{
+			"id": "bsfx",
+			"name": "BSFX effects (WebGPU)",
+			"description": "More photo effects on the graphics card: sepia, posterize, levels, exposure and others. From Luma & Sonus Studio, with wgpu-native.",
+			"license": "LGPL-2.1-or-later; wgpu-native and the effects MIT",
+			"files": {
+				"linux-x86_64": {
+					"url": "https://github.com/Hojokaiser/BlockSplicer/releases/download/bsfx-0.1/bsfx-0.1-linux-x86_64.tar.gz",
+					"sha256": "74772ee5d99517bf9778af70e1f2e9ebb18d2764c16681cf04faab8781babc97",
+					"size": 2963438,
+					"unpack": "tar"
+				}
+			},
+			"version": "0.1"
+		}
+	]
+}

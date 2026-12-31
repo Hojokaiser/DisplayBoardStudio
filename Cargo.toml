@@ -17,6 +17,9 @@ path = "src/portable.rs"
 name = "vfstudio_app"
 path = "src/lib.rs"
 
+[dependencies]
+flate2 = "1.1"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 ring = "0.17"

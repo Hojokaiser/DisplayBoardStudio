@@ -4,6 +4,7 @@
 //! One app with two sides: the board maker (ui/designer) and the screen (ui/viewer), which is only a page view.
 //! The page's own server listens on 127.0.0.1 only and needs a secret in its address. On a device that is
 //! a screen, a second one listens on the network and accepts a show from a board maker that knows its code.
+mod bsfx;
 #[cfg(windows)]
 mod install;
 mod net;
@@ -429,6 +430,7 @@ fn handle(app: &Arc<App>, out: &TcpStream, port: u16) -> io::Result<()> {
             *app.last_page.lock().unwrap() = Instant::now();
             r
         }
+        (_, r) if r == "api/bsfx" || r.starts_with("api/bsfx/") => bsfx::answer(app, r, query, &mut req, out),
         ("GET", "api/parts") => ok_text(out, &app.parts.list()),
         ("GET", "api/trial") => ok_text(out, if app.parts.on_trial() { "1" } else { "" }),
         ("POST", "api/works") => { app.parts.works(if app.mode() == "screen" { "screen" } else { "board" }); ok_text(out, "") }

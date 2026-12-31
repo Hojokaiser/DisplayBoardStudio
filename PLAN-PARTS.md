@@ -16,6 +16,10 @@ Still open:
 
 The rest of this page is the plan as it was written.
 
+## Components (31 December 2026)
+
+Besides the parts, the app can get **components**: bigger pieces made by another of these apps, downloaded only by those who want them. The first is BSFX (`src/bsfx.rs`): Luma & Sonus Studio's effects library, the same archive that Luma & Sonus Studio and LumaWorship offer. Its entry (address, SHA-256, size) is in `src/components.json`, taken from `VideoBlockSplicer/components/components.json`; nothing of it is copied into this project or its packages. A new version of the library needs no new app, unless its calls change (BSFX_ABI).
+
 ## What it looks like today
 
 The app is already several files, but it is released as one block with one version number.
