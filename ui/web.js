@@ -9,7 +9,7 @@
 
   // Lists are set in letters that can be read on a phone, and scroll if they are long.
   function list(s) {
-    var rows = rowsOf(s).filter(function (r) { return r.name; });
+    var rows = during(show, true, function () { return rowsOf(s); }).filter(function (r) { return r.name; });
     return h('div.list', null, show.logo && h('img.logo', { src: 'media/' + show.logo.file, alt: '' }), s.photo && seenAt(h('img.photo', { src: 'media/' + s.photo.file, alt: '' }), s.photo), s.title && h('h1', null, s.title), s.sub && h('p.sub', null, s.sub), rows.map(function (r) {
       if (r.head) return h('h2', null, r.name);
       var right = s.type === 'menu' ? (r.off ? 'Sold out' : r.price && money(r.price)) : [r.value, r.unit].filter(Boolean).join(' ') + (s.type === 'workload' && r.max ? ' of ' + r.max : '');
@@ -29,7 +29,8 @@
     holder.textContent = ''; el.style.width = f.w + 'px'; el.style.height = f.h + 'px'; el.style.transform = 'translate(-50%,-50%) scale(' + k + ')'; holder.appendChild(el); fitSlide(el);
     [].forEach.call(holder.querySelectorAll('video'), function (v) { v.muted = true; });
   }
-  function due() { return show.slides.filter(function (s) { return isDue(s.when, new Date()) && ruleOk(s.only, new Date()); }); }
+  function due() { var now = new Date(); return show.slides.filter(function (s) { return isDue(s.when, now) && ruleOk(s.only, now) && !nothingOn(s, now); }); }
+  function key() { var now = new Date(); return due().map(function (s) { return s.id + ':' + dueKey(s, now); }).join(); }
   function draw() {
     var now = Math.max(0, at()), l = due(); box.textContent = ''; dots.textContent = ''; pages = l;
     if (!l.length) box.appendChild(h('section', null, h('div.words', null, h('h1', null, show.name), h('p', null, 'There is nothing to show right now.'))));
@@ -54,5 +55,5 @@
   var t, wide = 0; box.addEventListener('scroll', function () { clearTimeout(t); t = setTimeout(mark, 80); });
   window.addEventListener('resize', function () { if (box.clientWidth === wide) return; wide = box.clientWidth; draw(); }); // not when only the address bar hides
   wide = box.clientWidth; draw();
-  var ids = pages.map(function (s) { return s.id; }).join(); setInterval(function () { var n = due().map(function (s) { return s.id; }).join(); if (n !== ids) { ids = n; draw(); } }, 30000);
+  var was = key(); setInterval(function () { var n = key(); if (n !== was) { was = n; draw(); } }, 30000);
 })();

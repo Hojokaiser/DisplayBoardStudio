@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 id=io.github.hojokaiser.DisplayBoardStudio v=$(cat VERSION) out=$PWD/dist name=DisplayBoardStudio
 bin=$HOME/.cache/display-board-studio-build/release/display-board-studio
-exe=$HOME/.cache/display-board-studio-build/win/x86_64-pc-windows-gnu/release/display-board-studio.exe
+exe=$HOME/.cache/display-board-studio-build/win/i686-win7-windows-gnu/release/display-board-studio.exe
 . packaging/where.sh; tools=$(luma_tools)/appimage-tools
 if ./part.py | grep -q changed; then echo "Something changed since the last build: run ./build.sh --stamp first."; exit 1; fi
 w=$(mktemp -d); trap 'rm -r "$w"' EXIT; chmod 755 "$w"; mkdir -p dist

@@ -8,7 +8,7 @@ function videoPart(d) {
   // The styles with the letters inside: a picture made of HTML cannot load anything.
   function css() {
     if (!styles) styles = fetch('slides.css').then(function (r) { return r.text(); }).then(function (t) {
-      return ['Inter-Regular.otf', 'Inter-SemiBold.otf', 'Inter-ExtraBold.otf'].reduce(function (p, f) { return p.then(function (t) { return dataUrl1(f).then(function (u) { return t.replace(f, u); }); }); }, Promise.resolve(t));
+      return ['Inter-Regular.woff2', 'Inter-SemiBold.woff2', 'Inter-ExtraBold.woff2'].reduce(function (p, f) { return p.then(function (t) { return dataUrl1(f).then(function (u) { return t.replace(f, u); }); }); }, Promise.resolve(t));
     }).then(function (t) { return t + '*{animation:none!important;transition:none!important}.p-stage{position:relative;overflow:visible}'; });
     return styles;
   }
@@ -24,7 +24,7 @@ function videoPart(d) {
   function raster(slide, w, h1, prepare, urls) {
     var copy = slide.cloneNode(true), box = document.createElement('div');
     box.className = 'p-stage'; box.style.cssText = 'width:' + w + 'px;height:' + h1 + 'px'; box.appendChild(copy); prepare(copy);
-    [].forEach.call(copy.querySelectorAll('video'), function (v) { var e = document.createElement('div'); e.className = v.className; e.style.cssText = v.style.cssText; v.parentNode.replaceChild(e, v); });
+    [].forEach.call(copy.querySelectorAll('video,canvas'), function (v) { var e = document.createElement('div'); e.className = v.className; e.style.cssText = v.style.cssText; v.parentNode.replaceChild(e, v); });
     [].forEach.call(copy.querySelectorAll('img'), function (i) { i.setAttribute('src', urls[i.getAttribute('src')] || ''); });
     return cssFor(slide).then(function (t) {
       var x = new XMLSerializer().serializeToString(box), i = new Image();
@@ -47,14 +47,14 @@ function videoPart(d) {
         return p.then(function () {
           var all = { rect: [0, 0, W, H] };
           if (!k.classList.contains('el')) {
-            if (k.tagName === 'VIDEO') { out.push({ video: k, chain: [], rect: [0, 0, W, H], clip: null }); return; }
+            if (k.tagName === 'VIDEO' || k.tagName === 'CANVAS') { out.push({ video: k, chain: k.tagName === 'CANVAS' ? [k] : [], rect: [0, 0, W, H], clip: null }); return; }
             return shot(only(n), { chain: k.classList.contains('a-media') ? [k] : [], rect: all.rect });
           }
           if (/\be-(clock|countdown)\b/.test(k.className)) return; // a video cannot know the time
           var rect = [k.offsetLeft, k.offsetTop, k.offsetWidth, k.offsetHeight], chain = [], b = k.firstChild;
           while (b) { chain.push(b); if (b.classList.contains('e-in')) break; b = b.firstChild; }
           var c = b.firstChild, clip = { rect: rect, circle: k.classList.contains('circle'), round: k.classList.contains('round') ? 36 : 0 };
-          var video = c && c.tagName === 'VIDEO', ticker = c && c.classList.contains('e-ticker'), zoom = b.classList.contains('an-zoom');
+          var video = c && /^(VIDEO|CANVAS)$/.test(c.tagName), ticker = c && c.classList.contains('e-ticker'), zoom = b.classList.contains('an-zoom');
           if (!video && !ticker && !zoom) return shot(only(n), { chain: chain, rect: rect });
           return shot(only(n, function (x) { hide(x.querySelector('.e-in').firstChild); }), { chain: chain, rect: rect }).then(function () {
             if (video) { out.push({ video: c, chain: chain, rect: rect, clip: clip, zoom: zoom ? c : null }); return; }
@@ -83,7 +83,7 @@ function videoPart(d) {
     g.clip();
   }
   function drawVideo(g, v, r) {
-    var w = v.videoWidth, h1 = v.videoHeight; if (!w) return;
+    var w = v.videoWidth || v.width, h1 = v.videoHeight || v.height; if (!w) return;
     var cs = getComputedStyle(v), whole = cs.objectFit === 'contain', k = (whole ? Math.min : Math.max)(r[2] / w, r[3] / h1), at = cs.objectPosition.split(' ').map(function (x) { return parseFloat(x) / 100; });
     g.beginPath(); g.rect(r[0], r[1], r[2], r[3]); g.clip();
     g.drawImage(v, r[0] + (r[2] - w * k) * at[0], r[1] + (r[3] - h1 * k) * at[1], w * k, h1 * k);
@@ -100,10 +100,26 @@ function videoPart(d) {
       g.restore();
     });
   }
+  // Pictures that move by themselves (GIF, WebP, APNG) become canvases whose picture of any moment can be asked for.
+  function reels(el) {
+    if (typeof ImageDecoder === 'undefined') return Promise.resolve([]);
+    return Promise.all([].map.call(el.querySelectorAll('img.a-media,.e-in>img'), function (i) {
+      var dec, ends = [], sum = 0, at = -1, c = document.createElement('canvas');
+      function put(n) { return dec.decode({ frameIndex: n }).then(function (r) { c.getContext('2d').clearRect(0, 0, c.width, c.height); c.getContext('2d').drawImage(r.image, 0, 0); r.image.close(); at = n; }); }
+      return fetch(i.getAttribute('src')).then(function (r) { var type = r.headers.get('Content-Type'); return /gif|webp|png/.test(type) ? r.arrayBuffer().then(function (b) { dec = new ImageDecoder({ data: b, type: type }); return dec.tracks.ready; }) : Promise.reject(); }).then(function () {
+        var n = dec.tracks.selectedTrack.frameCount; if (n < 2) throw 0;
+        function look(k) { return k === n ? null : dec.decode({ frameIndex: k }).then(function (r) { if (!k) { c.width = r.image.displayWidth; c.height = r.image.displayHeight; } sum += (r.image.duration || 100000) / 1e6; ends.push(sum); r.image.close(); return look(k + 1); }); }
+        return look(0);
+      }).then(function () { return put(0); }).then(function () {
+        c.className = i.className; c.style.cssText = i.style.cssText + ';display:block;width:100%;height:100%'; i.parentNode.replaceChild(c, i);
+        return { to: function (t) { t = t % sum; var n = 0; while (n < ends.length - 1 && ends[n] <= t) n++; return n === at ? null : put(n); }, close: function () { dec.close(); } };
+      }).catch(function () { if (dec) dec.close(); return null; });
+    })).then(function (l) { return l.filter(Boolean); });
+  }
   function seek(v, t) {
     if (!v.duration || v.error) return Promise.resolve();
     if (v.loop) t = t % v.duration;
-    t = Math.min(t, Math.max(0, v.duration - .04)); if (Math.abs(v.currentTime - t) < .001 && v.readyState > 1) return Promise.resolve();
+    t = Math.min(t, Math.max(0, v.duration - .01)); if (Math.abs(v.currentTime - t) < .001 && v.readyState > 1) return Promise.resolve();
     return new Promise(function (ok) { var end = setTimeout(done, 4000); function done() { clearTimeout(end); v.removeEventListener('seeked', done); ok(); } v.addEventListener('seeked', done); v.currentTime = t; });
   }
   function loaded(v) { return new Promise(function (ok) { if (v.readyState > 1 || v.error) return ok(); var end = setTimeout(ok, 8000); v.onloadeddata = v.onerror = function () { clearTimeout(end); ok(); }; v.load(); }); }
@@ -165,10 +181,10 @@ function videoPart(d) {
     parts.forEach(function (p) { p.forEach(function (b) { all += Math.round(b.secs * RATE); }); });
     function open(b) { // puts a card on the hidden stage and takes it apart
       stage.textContent = ''; var el = bareSlide(b.c.s, eff, true); stage.appendChild(el); fitSlide(el);
-      var vids = [].slice.call(el.querySelectorAll('video')); vids.forEach(function (v) { v.muted = true; v.pause(); });
-      return Promise.all(vids.map(loaded)).then(function () { return layersOf(el, f.w, f.h); }).then(function (l) {
+      var vids = [].slice.call(el.querySelectorAll('video')); vids.forEach(function (v) { v.muted = true; v.pause(); if (b.c.s.full === false) v.loop = true; });
+      var turns = []; return Promise.all(vids.map(loaded)).then(function () { return reels(el); }).then(function (r) { turns = r; return layersOf(el, f.w, f.h); }).then(function (l) {
         var moves = el.getAnimations ? el.getAnimations({ subtree: true }) : []; moves.forEach(function (a) { a.pause(); });
-        return { layers: l, moves: moves, videos: vids, still: !moves.length && !vids.length };
+        return { layers: l, moves: moves, videos: vids, reels: turns, still: !moves.length && !vids.length && !turns.length };
       });
     }
     function onePart(p, n) {
@@ -182,9 +198,9 @@ function videoPart(d) {
             var N = Math.round(b.secs * RATE), i = 0;
             function next() {
               if (job.stop) throw new Error('stop'); if (bad) throw bad;
-              if (i >= N) { last = document.createElement('canvas'); last.width = oW; last.height = oH; last.getContext('2d').drawImage(c, 0, 0); return; }
+              if (i >= N) { last = document.createElement('canvas'); last.width = oW; last.height = oH; last.getContext('2d').drawImage(c, 0, 0); card.reels.forEach(function (r) { r.close(); }); return; }
               var t = b.from + i / RATE, blend = bi && last && i < RATE / 2 && !(show.bill && show.bill.cut);
-              return Promise.all(card.videos.map(function (v) { return seek(v, t); })).then(function () {
+              return Promise.all(card.videos.map(function (v) { return seek(v, t + .25 / RATE); }).concat(card.reels.map(function (r) { return r.to(t + .25 / RATE); }))).then(function () { // not right on the border between two pictures
                 if (!card.still || i === 0 || blend || i === Math.ceil(RATE / 2)) {
                   card.moves.forEach(function (a) { a.currentTime = t * 1000; });
                   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = '#000'; g.fillRect(0, 0, oW, oH);

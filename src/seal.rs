@@ -24,25 +24,4 @@ fn signed(key: &[u8], body: &[u8], sign: &[u8]) -> bool {
     ring::signature::RsaPublicKeyComponents { n: key, e: &[1u8, 0, 1][..] }.verify(&ring::signature::RSA_PKCS1_2048_8192_SHA512, body, sign).is_ok()
 }
 #[cfg(windows)]
-fn signed(key: &[u8], body: &[u8], sign: &[u8]) -> bool {
-    use windows_sys::Win32::Security::Cryptography::*;
-    let mut blob = Vec::new();
-    for n in [BCRYPT_RSAPUBLIC_MAGIC, 4096, 3, 512, 0, 0] { blob.extend(n.to_le_bytes()); }
-    blob.extend([1, 0, 1]);
-    blob.extend(key);
-    let mut hash = [0u8; 64];
-    let pad = BCRYPT_PKCS1_PADDING_INFO { pszAlgId: BCRYPT_SHA512_ALGORITHM };
-    // SAFETY: every pointer is to a buffer of the length given with it, and the handles are closed once.
-    unsafe {
-        if BCryptHash(BCRYPT_SHA512_ALG_HANDLE, std::ptr::null(), 0, body.as_ptr(), body.len() as u32, hash.as_mut_ptr(), 64) != 0 { return false; }
-        let (mut alg, mut k) = (std::ptr::null_mut(), std::ptr::null_mut());
-        if BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_RSA_ALGORITHM, std::ptr::null(), 0) != 0 { return false; }
-        let mut fine = false;
-        if BCryptImportKeyPair(alg, std::ptr::null_mut(), BCRYPT_RSAPUBLIC_BLOB, &mut k, blob.as_ptr(), blob.len() as u32, 0) == 0 {
-            fine = BCryptVerifySignature(k, (&raw const pad).cast(), hash.as_ptr(), 64, sign.as_ptr(), sign.len() as u32, BCRYPT_PAD_PKCS1) == 0;
-            BCryptDestroyKey(k);
-        }
-        BCryptCloseAlgorithmProvider(alg, 0);
-        fine
-    }
-}
+use crate::win::signed;

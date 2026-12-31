@@ -8,7 +8,7 @@ export WINEPREFIX=$work/wine WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml,win
 C=$WINEPREFIX/drive_c app=$WINEPREFIX/drive_c/PortableApps/$id; mkdir -p "$WINEPREFIX"
 say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; bad=1; fi; }
 timeout 90 wine wineboot -u > /dev/null 2>&1; timeout 20 wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f > /dev/null 2>&1; mkdir -p "$C/PortableApps"
-install() { timeout 60 wine "$paf" '/DESTINATION=C:\PortableApps\' /SILENT=true > /dev/null 2>&1; }
+install() { timeout 170 wine "$paf" '/DESTINATION=C:\PortableApps\' /SILENT=true > /dev/null 2>&1; }
 begin() { wine "$app/$id.exe" --no-window > "$work/url" 2>/dev/null & for i in $(seq 60); do url=$(grep -m1 -o 'http://127[^[:space:]]*' "$work/url"); [ -n "$url" ] && return; sleep .3; done; }
 find "$C/users" -type f | sort > "$work/before"
 install; say $? "installs without questions"

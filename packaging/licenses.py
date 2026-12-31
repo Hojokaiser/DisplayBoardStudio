@@ -5,7 +5,7 @@ import glob, os, re, sys, tarfile
 top = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); os.chdir(top)
 FREE = {'MIT', 'Apache-2.0', 'ISC', 'BSD-3-Clause', 'BSD-2-Clause', 'Zlib', 'Unicode-3.0', '0BSD', 'CC0-1.0', 'OFL-1.1'}
 # Only used while building; nothing of them is in the app.
-BUILD = set('cc find-msvc-tools shlex proc-macro2 quote syn unicode-ident serde_core serde_derive serde_spanned toml toml_datetime toml_parser toml_writer winnow winresource version_check indexmap hashbrown equivalent'.split())
+BUILD = set('cc find-msvc-tools shlex proc-macro2 quote syn unicode-ident serde_core serde_derive serde_spanned toml toml_datetime toml_parser toml_writer winnow winresource version_check indexmap hashbrown equivalent flate2 miniz_oxide crc32fast adler2 simd-adler32 zlib-rs'.split())
 cache = glob.glob((sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/.cache/lumacast-build')) + '/cargo/registry/cache/*/')[0]
 out, bad, seen = [], [], {}
 for n, v in re.findall(r'name = "([^"]+)"\nversion = "([^"]+)"', open('Cargo.lock').read()):

@@ -24,4 +24,14 @@ p=c.tillPlan(t,lines,items,D('06:00')); a.equal(ids(p.go),'2,4'); a.deepEqual(J(
 t.rules.Breakfast.done='2026-12-29'; p=c.tillPlan(t,lines,items,D('09:00')); a.equal(ids(p.later),'4');
 t.no={1:100}; a.equal(ids(c.tillPlan(t,lines,items,D('09:00')).ask),'3,6'); items[0].price=101; a.equal(ids(c.tillPlan(t,lines,items,D('09:00')).ask),'1,3,6');
 const shows=[{slides:[{type:'menu',rows:[{name:'Food',head:true},row('A','1')]},{type:'page',els:[{type:'menu',rows:[row('B','2')]}]},{type:'menu',link:{on:true},rows:[row('C','3')]}]}]; a.equal(c.tillLines(shows).map(l=>l.row.name).join(),'A,B');
+// The price that customers pay, not the tax or what the shop pays.
+a.equal(c.tillGuess(['Name','Tax rate','Price']).price,'Price'); a.equal(c.tillGuess(['handle','name','supply_price','retail_price']).price,'retail_price'); a.equal(c.tillGuess(['Item','Price excl VAT','Price incl VAT']).price,'Price incl VAT'); a.equal(c.tillGuess(['Item','Cost','Rate']).price,'Rate');
+// Money with three decimals: "1.250" is one and a quarter when the till says so, else one thousand two hundred and fifty.
+a.equal(c.priceText('1.250',1.5),'1.500'); a.equal(c.priceText('KD 1.250',1.3),'KD 1.300'); a.equal(c.priceText('1.250',1300),'1.300'); a.equal(c.priceText('45 / 80',50),'50 / 80');
+a.equal(c.tillKey('Crème brûlée'.normalize('NFD')),c.tillKey('Crème brûlée')); a.notEqual(c.tillKey('कॉफ़ी'),c.tillKey('कफ'));
+{ const M=()=>J({}),b=rows=>c.tillLines([{id:'b',name:'B',slides:[{id:'m',type:'menu',rows}]}]),items=[{id:'1',name:'Tea',cat:'Drinks',price:22}],plan=(t,d)=>c.tillPlan(t,b([row('Tea','20.00','1')]),items,d);
+  const at=(day,t)=>new Date('2026-12-'+day+'T'+t+':00'),rule=(done)=>({rules:{Drinks:{how:'time',at:'22:00',done}}});
+  a.equal(plan(rule('2026-12-28'),at(30,'08:00')).times.length,1,'closed at 22:00 yesterday: it is done in the morning'); a.equal(plan(rule('2026-12-29'),at(30,'08:00')).times.length,0,'done yesterday evening'); a.equal(plan(rule('2026-12-29'),at(30,'22:01')).times.length,1);
+  a.equal(plan(rule(undefined),at(30,'08:00')).times.length,0,'a new rule waits for its first time'); a.equal(c.tillDay('22:00',at(30,'08:00')),'2026-12-29'); a.equal(c.tillDay('06:00',at(30,'08:00')),'2026-12-30');
+  a.equal(c.tillPlan({rules:{Drinks:{how:'now'}}},b([row('Tea','R22.00','1')]),[{id:'1',name:'Tea',cat:'Drinks',price:22.004}],at(30,'08:00')).go.length,0,'less than the board can show'); }
 console.log('till ok');

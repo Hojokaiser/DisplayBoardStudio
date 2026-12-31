@@ -11,7 +11,7 @@ import java.util.*;
 final class Watch {
     /** tag: which notification this is about; text null: that trouble is over. */
     interface Teller { void tell(String tag, String title, String text); }
-    private static final class State { int misses; String addr, from = "", told = ""; }
+    private static final class State { int misses, looked; String addr, from = "", told = ""; }
     private final File dir;
     private final Map<String, State> states = new HashMap<>();
 
@@ -68,7 +68,9 @@ final class Watch {
     /** The answer, or null. A screen may have got a new address: then it is looked for once. */
     private static String ask(String[] s, State st) {
         String a = Screens.ask("/status", st.addr, s[2], "");
-        if (mine(a, s[0])) return a;
+        if (a.equals("key") && !Screens.find(st.addr).contains("\"id\":\"" + s[0] + "\"")) a = "none"; // another screen has this address now
+        if (mine(a, s[0])) { st.looked = 0; return a; }
+        if (st.looked++ % 10 > 1) return null; // looking around costs battery: not every minute while nobody is there
         for (String l : Screens.find("").split("\\},\\{")) if (l.contains("\"id\":\"" + s[0] + "\"")) {
             String x = l.replaceAll(".*\"addr\":\"([^\"]*)\".*", "$1"); if (x.equals(st.addr)) continue;
             a = Screens.ask("/status", x, s[2], ""); if (mine(a, s[0])) { st.addr = x; return a; }

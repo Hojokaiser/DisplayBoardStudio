@@ -12,12 +12,13 @@ here=$PWD target=$HOME/.cache/display-board-studio-build
 ./seal.py check # the credit file must be as its maker sealed it
 mkdir -p "$target"
 python3 packaging/licenses.py "$cache" # stops if a library is not royalty-free
+if command -v node >/dev/null; then packaging/shorten.js "$target/short"; else rm -rf "${target:?}/short"; fi # smaller, when the tools for it are here
 flatpak run --user --no-documents-portal --filesystem="$here" --filesystem="$cache" --filesystem="$target" --env=FLATPAK_ENABLE_SDK_EXT=rust-stable \
     --command=bash org.freedesktop.Sdk//25.08 -c "
     . '$cache/tools/env.sh'; export CARGO_TARGET_DIR='$target' CARGO_NET_OFFLINE=true; cd '$here'
-    packaging/sysroot.sh '$target' || exit 1
-    export DBS_TOOLS='$cache' RUSTC='$here/packaging/rustc' DBS_SYSROOT='$target/sysroot'
+    packaging/sysroot.sh '$target' '$cache/mingw/bin' || exit 1
+    export DBS_TOOLS='$cache' RUSTC='$here/packaging/rustc' DBS_SYSROOT='$target/sysroot' DBS_UI='$target/short'
     # Side by side, each in its own folder.
-    CARGO_TARGET_DIR='$target/win' cargo build --release --target x86_64-pc-windows-gnu & w=\$!
+    packaging/windows.sh '$target' '$cache/mingw/bin' & w=\$!
     cargo build --release && wait \$w"
-ls -l "$target"/release/display-board-studio "$target"/win/x86_64-pc-windows-gnu/release/display-board-studio.exe
+ls -l "$target"/release/display-board-studio "$target"/win/i686-win7-windows-gnu/release/display-board-studio.exe

@@ -5,11 +5,22 @@
 // A line of a menu that follows an item has its id in tillId.
 var TILLCOLS = [['name', 'Item', /name|item|product|title|desc/i], ['price', 'Price', /price|sell|retail|rate|amount/i], ['cat', 'Category', /cat|group|depart|section/i], ['id', 'Code', /sku|code|plu|barcode|^id$/i]];
 
-function priceNum(t) { var m = String(t || '').match(/\d(?:[\d.,\s'’]*\d)?/); return m ? toNum(THOUSANDS.test(m[0]) ? m[0].replace(/\./g, '') : m[0]) : NaN; }
-function priceText(was, n) { return isNaN(priceNum(was)) ? n.toFixed(2) : shiftPrice(was, function () { return n; }, ''); }
-function tillKey(s) { return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
+function priceNum(t) { t = String(t || ''); var x = amounts(t)[0], m = x ? t.slice(x[0], x[1]) : (t.match(/\d(?:[\d.,]*\d)?/) || [''])[0]; return m ? toNum(THOUSANDS.test(m) ? m.replace(/\./g, '') : m) : NaN; }
+// "1.250" is mostly one thousand two hundred and fifty, but one and a quarter where money has three decimals. What the till says, n, tells which. Gives that number, or 0.
+function threeOf(t, n) { var m = /(?:^|[^\d.,])([1-9]\d{0,2})[.,](\d{3})(?![\d.,])/.exec(String(t || '')), v = m ? +(m[1] + '.' + m[2]) : 0; return v && n > 0 && Math.abs(Math.log(v / n)) < Math.abs(Math.log(v * 1000 / n)) ? v : 0; }
+function priceText(was, n) { return isNaN(priceNum(was)) ? n.toFixed(2) : threeOf(was, n) ? was.replace(/\d+([.,])\d{3}/, function (x, p) { return n.toFixed(3).replace('.', p); }) : shiftPrice(was, function () { return n; }, '', true); }
+// The day on which something for this time of day was last due.
+function tillDay(at, now) { var c = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2); return dayKey(c >= at ? now : new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)); }
+function tillKey(s) { return String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ''); }
+// How well a column's name fits the price that customers pay; 0: not at all.
+function sellRank(x) {
+  if (/cost|purchase|supply|wholesale|buy|compare|margin|discount/i.test(x) || (/tax|vat|gst/i.test(x) && !/pric|sell|retail/i.test(x))) return 0;
+  return (/sell|retail/i.test(x) ? 6 : /pric/i.test(x) ? 4 : /rate|amount/i.test(x) ? 2 : 0) + (/incl/i.test(x) ? 1 : /excl/i.test(x) ? -1 : 0);
+}
 function tillGuess(cols) {
-  var used = {}, m = {}; [1, 3, 2, 0].forEach(function (i) { var f = TILLCOLS[i], c = cols.filter(function (x) { return !used[x] && f[2].test(x) && !(i === 1 && /cost|purchase/i.test(x)); })[0]; if (c) { m[f[0]] = c; used[c] = 1; } }); return m;
+  var used = {}, m = {}; [1, 3, 2, 0].forEach(function (i) {
+    var f = TILLCOLS[i], l = cols.filter(function (x) { return !used[x] && f[2].test(x) && (i !== 1 || sellRank(x) > 0); }), c = i === 1 ? l.slice().sort(function (a, b) { return sellRank(b) - sellRank(a) || l.indexOf(a) - l.indexOf(b); })[0] : l[0]; if (c) { m[f[0]] = c; used[c] = 1; }
+  }); return m;
 }
 // Items are {id, name, cat, price}. A code or name that comes twice can't be told apart, so only the first counts.
 function tillRows(table, m) {
@@ -34,13 +45,14 @@ function tillLines(shows) {
 }
 // What the till's prices mean now: go may change by itself, ask waits for a yes, later waits for its time.
 function tillPlan(t, lines, items, now) {
-  var by = {}, out = { go: [], ask: [], later: [], times: [] }, day = dayKey(now), clock1 = ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2), rules = t.rules || {};
+  var by = {}, out = { go: [], ask: [], later: [], times: [] }, rules = t.rules || {};
   items.forEach(function (i) { by['=' + i.id] = i; });
-  Object.keys(rules).forEach(function (c) { var r = rules[c]; if (r.how === 'time' && r.done !== day && clock1 >= r.at) out.times.push(c); });
+  // Its time has come once since the last look, even if the app was closed then.
+  Object.keys(rules).forEach(function (c) { var r = rules[c], due = r.how === 'time' && tillDay(r.at, now); if (due && r.done !== due && (r.done || due === dayKey(now))) out.times.push(c); });
   lines.forEach(function (l) {
-    var i = l.row.tillId && by['=' + l.row.tillId], was = priceNum(l.row.price), how; if (!i || Math.abs(was - i.price) < .005) return;
+    var i = l.row.tillId && by['=' + l.row.tillId], was = i ? threeOf(l.row.price, i.price) || priceNum(l.row.price) : 0, how; if (!i || Math.abs(was - i.price) < .0005) return;
     how = (rules[i.cat] || {}).how || 'ask'; if (how === 'never') return;
-    var x = { row: l.row, owner: l.owner, show: l.show, item: i, from: l.row.price || '', to: priceText(l.row.price, i.price), odd: i.price <= 0 || (was > 0 && Math.abs(i.price - was) > was / 2) };
+    var x = { row: l.row, owner: l.owner, show: l.show, item: i, from: l.row.price || '', to: priceText(l.row.price, i.price), odd: i.price <= 0 || (was > 0 && Math.abs(i.price - was) > was / 2) }; if (x.to === x.from) return; // less than the board can show
     if (how === 'time' && !x.odd && out.times.indexOf(i.cat) < 0) return out.later.push(x);
     if (how === 'ask' || x.odd) { if (!t.no || t.no[i.id] !== i.price) out.ask.push(x); } else out.go.push(x);
   }); return out;
@@ -83,13 +95,13 @@ function tillPart(d) {
   // One look at the till. There is only ever one timer and one look at a time.
   function look() {
     clearTimeout(timer); timer = 0; var t = T(); if (!t || !t.kind || d.busy() === 'away') return Promise.resolve(); if (running) return running;
-    return running = read().then(function (l) { if (T() !== t) return; items = l; error = l.length ? '' : 'No items with a price were found there.'; t.at = Date.now(); pause = 0; use(); }, function (e) { error = e.message; pause = Math.min(900000, (pause || 60000) * 2); }).then(function () { running = null; draw(); plan1(pause || every()); });
+    return running = read().then(function (l) { if (T() !== t) return; items = l; error = l.length ? '' : 'No items with a price were found there.'; t.at = Date.now(); pause = 0; use(); }).catch(function (e) { error = e.message; pause = Math.min(900000, (pause || 60000) * 2); }).then(function () { running = null; draw(); plan1(pause || every()); });
   }
   function plan1(ms) { clearTimeout(timer); if (T() && T().kind) timer = setTimeout(look, ms); }
   function use() {
     clearTimeout(soon); soon = 0; var b = d.busy(), t = T(); if (!t || b === 'away') return; if (b) { soon = setTimeout(use, 5000); return; }
     var p = tillPlan(t, tillLines(d.state().shows), items, new Date()); waiting = p.ask; later = p.later;
-    p.times.forEach(function (c) { t.rules[c].done = dayKey(new Date()); });
+    p.times.forEach(function (c) { t.rules[c].done = tillDay(t.rules[c].at, new Date()); });
     if (p.go.length) put(p.go); else if (p.times.length) d.save(); resend(); flag();
   }
   // Changes the prices, and sends the board again to screens that had the newest version.
@@ -102,8 +114,11 @@ function tillPart(d) {
   function resend() {
     var t = T(); Object.keys(t.due || {}).forEach(function (id) {
       var s = d.state().shows.filter(function (b) { return t.due[id] === b.id + d.screens.print(b); })[0]; if (!s) { delete t.due[id]; return; } // changed by hand since: that is sent by hand
-      if (sending[id]) return; sending[id] = true;
-      d.screens.send(id, s).then(function (r) { delete sending[id]; if (r === 'ok' && T() === t && t.due[id]) { delete t.due[id]; d.save(); draw(); } });
+      if (sending[id]) return; sending[id] = true; var was = t.due[id];
+      d.screens.send(id, s).then(function (r) {
+        delete sending[id]; if (T() !== t || !t.due[id] || (r !== 'ok' && r !== 'gone')) return; // gone: someone forgot that screen
+        if (t.due[id] === was || r === 'gone') { delete t.due[id]; d.save(); draw(); } else resend(); // prices changed again meanwhile
+      });
     });
   }
   function flag() { if (btn) { btn.lastChild.textContent = 'Till' + (waiting.length ? ' (' + waiting.length + ')' : ''); btn.classList.toggle('danger', !!error); } }
@@ -172,7 +187,7 @@ function tillPart(d) {
       h('div.changes', null, lines.map(function (l) { var id = l.row.tillId; return h('label.changed.tillrow', null, h('span', null, h('b', null, l.row.name), h('small', null, l.show.name + ' · ' + (l.row.price || 'no price'))), h('input', { list: 'tillitems', 'aria-label': 'Till item for ' + l.row.name, placeholder: 'Choose', value: id ? names['=' + id] || 'No longer on the till' : '', onchange: function () { var i = labels[this.value]; if (!i && this.value) { this.value = ''; return d.toast('Choose an item from the list.', true); } d.change(function () { if (i) l.row.tillId = i.id; else delete l.row.tillId; }); use(); } })); })),
       h('h3', null, 'What may change by itself?'), h('div.changes', null, all.map(function (c) {
         var r = (t.rules || {})[c] || { how: 'ask' }, at = timeField('time', r.at || '06:00', 'Time for ' + (c || 'items without a category'), function (v) { set({ how: 'time', at: v || '06:00' }); }, function () { use(); });
-        function set(n) { var now = new Date(), day = dayKey(now); if (n.how === 'time' && ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) >= n.at) n.done = day; t.rules = t.rules || {}; t.rules[c] = n; d.save(); }
+        function set(n) { if (n.how === 'time') n.done = tillDay(n.at, new Date()); t.rules = t.rules || {}; t.rules[c] = n; d.save(); } // for the first time when that time comes
         at.hidden = r.how !== 'time';
         return h('div.changed.tillrow', null, h('span', null, h('b', null, c || 'No category')), h('select', { 'aria-label': 'Rule for ' + (c || 'items without a category'), onchange: function () { set(this.value === 'time' ? { how: 'time', at: '06:00' } : { how: this.value }); at.hidden = this.value !== 'time'; use(); this.blur(); draw(true); } }, [['ask', 'Ask me first'], ['auto', 'Change by itself'], ['time', 'Every day at'], ['never', 'Never change']].map(function (o) { return h('option', { value: o[0], selected: r.how === o[0] }, o[1]); })), at);
       })), h('p.soft', null, 'A price of 0, or one that jumps by more than half, always waits for your OK. Screens that had the newest board get new prices by themselves while this app is open.'),
@@ -180,4 +195,4 @@ function tillPart(d) {
   }
   return { open: open, renew: function () { all = null; }, start: function () { plan1(3000); }, button: function (b) { btn = b; return b; }, look: look };
 }
-if (typeof module !== 'undefined') module.exports = { priceNum: priceNum, priceText: priceText, tillGuess: tillGuess, tillRows: tillRows, tillAt: tillAt, tillItems: tillItems, tillGood: tillGood, tillLines: tillLines, tillPlan: tillPlan };
+if (typeof module !== 'undefined') module.exports = { threeOf: threeOf, tillDay: tillDay, tillKey: tillKey, priceNum: priceNum, priceText: priceText, tillGuess: tillGuess, tillRows: tillRows, tillAt: tillAt, tillItems: tillItems, tillGood: tillGood, tillLines: tillLines, tillPlan: tillPlan };

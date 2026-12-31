@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs the Android app's service on this PC against the real PC program: storage, links, checks, and boards sent both ways."""
-import http.client, http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time
+import gzip, http.client, http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time
 top = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); cache = os.path.expanduser('~/.cache/display-board-studio-build')
 tmp = tempfile.mkdtemp(prefix='vfs-', dir=cache); running = []; good = 0
 def ok(what, yes, more=''):
@@ -10,7 +10,7 @@ def ok(what, yes, more=''):
 ok.bad = False
 def java(data, what):
     return ['flatpak', 'run', '--user', '--no-documents-portal', '--share=network', '--die-with-parent', f'--filesystem={cache}', f'--filesystem={top}:ro', '--env=FLATPAK_ENABLE_SDK_EXT=openjdk17', '--command=/usr/lib/sdk/openjdk17/bin/java',
-            'org.freedesktop.Sdk//25.08', '-XX:-UsePerfData', '-cp', cache + '/android/classes', 'io.github.hojokaiser.displayboardstudio.Pc', data, what]
+            'org.freedesktop.Sdk//25.08', '-XX:-UsePerfData', '-Xmx128m', '-cp', cache + '/android/classes', 'io.github.hojokaiser.displayboardstudio.Pc', data, what]
 def start(kind, mode, also=''):
     d = f'{tmp}/{kind}-{mode}{also}'; data = d if kind == 'java' else d + '/DisplayBoardStudio'; os.makedirs(data)
     open(data + '/mode', 'w').write(mode)
@@ -27,7 +27,7 @@ class App:
         b = body.encode() if isinstance(body, str) else body
         if b is not None: c.putheader('Content-Length', str(len(b)))
         for k, v in headers.items(): c.putheader(k, v)
-        c.endheaders(b); r = c.getresponse(); t = r.read(); return (r.status, dict(r.getheaders()), t) if raw else t.decode()
+        c.endheaders(b); r = c.getresponse(); t = r.read(); t = gzip.decompress(t) if r.getheader('Content-Encoding') == 'gzip' else t; return (r.status, dict(r.getheaders()), t) if raw else t.decode()
     def stop(s): os.killpg(s.p.pid, signal.SIGTERM); s.p.wait()
 def pack(f, data, show):
     part = f'{f} {len(data)}\n\n{show}'.encode(); return b'VFLOWBOARD\n%012d' % len(part) + part + data
@@ -85,7 +85,7 @@ try:
         for l in pool.map(partcheck, ('java', 'pc')):
             for c in l: ok(*c)
     s, h, t = a('', raw=True); ok('page is served with its protection', s == 200 and b'designer.js' in t and "default-src 'none'" in h['Content-Security-Policy'])
-    ok('font and icon', a('Inter-Regular.otf', raw=True)[1]['Content-Type'] == 'font/otf' and a('icon.svg', raw=True)[0] == 200)
+    ok('font and icon', a('Inter-Regular.woff2', raw=True)[1]['Content-Type'] == 'font/woff2' and a('icon.svg', raw=True)[0] == 200)
     ok('wrong host, token, origin are refused', [a('', headers={'Host': 'evil.example'}, raw=True)[0], a('', full='/x/', raw=True)[0], a('api/save', 'x', {'Origin': 'http://evil.example'}, raw=True)[0]] == [403] * 3)
     ok('no way out of the folders', all(a(p, raw=True)[0] == 404 for p in ['media/../shows.json', '../mode', 'media/%2e%2e/mode', 'LICENSE']))
     ok('nothing saved yet', a('api/load') == ''); a('api/save', '{"é":1}'); ok('saves and loads', a('api/load') == '{"é":1}' and a('api/load?screen') == '')
@@ -157,6 +157,9 @@ try:
     m('api/prepare', f + '\n\n' + show); p = m('api/export/x.displayboard', raw=True)[2]; b('api/clean', ''); ok('opens a .displayboard file', b('api/import', p) == show)
     ok('refuses a damaged one', b('api/import', p[:-5], raw=True)[0] == 502 and b('api/import', b'nonsense and more nonsense', raw=True)[0] == 502)
     ok('keeps pictures and videos to share, nothing else', b('api/video?1Friday%201%20of%202.jpg', b'one', raw=True)[0] == 200 and b('api/video?0Friday%202%20of%202.jpg', b'two', raw=True)[0] == 200 and b('api/video?0x.html', b'no', raw=True)[0] != 200 and sorted(os.listdir(b.data + '/share')) == ['Friday 1 of 2.jpg', 'Friday 2 of 2.jpg'])
+    from urllib.parse import quote
+    ok('names with times, other letters and pictures of billboards', all(b('api/video?1' + quote(n), b'one', raw=True)[0] == 200 and os.listdir(b.data + '/share') == [n] for n in ('Menu - Breakfast 06.00 to 11.00.mp4', 'Frühstück é.jpg', 'Menu 1920x1080.png', 'x' * 120 + '.mp4')) and all(b('api/video?1' + quote(n, safe=''), b'no', raw=True)[0] == 502 for n in ('../x.mp4', 'a/b.mp4', '.x.mp4', 'a\nb.mp4')))
+    web2 = b'<p>' + b'x' * 45_000_000; ok('a big phone version', b('api/webfile', web2, raw=True)[0] == 200 and b('api/web', raw=True)[2] == web2)
     b('api/remind', '123\tc1\tFriday'); ok('keeps the times to remind', open(b.data + '/remind').read() == '123\tc1\tFriday')
     b('api/rename', 'Bar\x07 TV '); ok('renames', json.loads(b('api/info'))['name'] == 'Bar TV' and 'Bar TV' in open(b.data + '/screen').read())
     b('api/mode', 'board'); ok('changes sides', 'designer.js' in b(''))

@@ -4,7 +4,7 @@
   host.screen = true;
   var app = document.getElementById('app'), show = null, info = {}, note = '', notices = [], locked = null;
   function read() {
-    return host.load().then(function (t) { var old = locked; show = t ? JSON.parse(t) : null; if (show) window.live = live = {};
+    return host.load().then(function (t) { var old = locked; show = t ? JSON.parse(t) : null; if (show) { window.live = live = {}; owners = {}; }
       if (!show) return;
       // A board from a file or the internet says nothing about the PIN: then the one from before still counts.
       if (show.lock === undefined && old) { show.lock = old; host.save(JSON.stringify(show)); }
@@ -39,6 +39,8 @@
     host.report(out.map(function (x) { return String(x).replace(/[^\S\t]+/g, ' '); }).join('\n')).catch(function () {});
   }
   function play(noFull) { player.start(show || { id: 'none', name: '', shape: 'wide', theme: 'slate', first: null, slides: [] }, null, stopped, noFull, 'Screen settings', null, { fit: true, turn: info.turn }); report(); }
+  // Pictures and videos of boards before this one go away.
+  function tidy() { if (show) host.clean(mediaOf(show)).catch(function () {}); }
   // How this screen hangs: the pages turn with it.
   function hang() { return host.info().then(function (i) { info = i; ['right', 'left', 'over'].forEach(function (t) { document.body.classList.toggle('turn-' + t, i.turn === t); }); if (player.on()) player.turn(i.turn); }); }
   function stopped() {
@@ -79,7 +81,7 @@
   }
   liveChanged = function (s) { player.redraw(s); };
   host.listen(function () {
-    read().then(function () { var p = document.querySelector('.lockpage'); if (p) p.remove(); if (player.on()) player.swap(show); else play(true); report(); });
+    read().then(function () { var p = document.querySelector('.lockpage'); if (p) p.remove(); if (player.on()) player.swap(show); else play(true); report(); tidy(); });
   }, function (lost) { document.getElementById('toast').textContent = lost && !player.on() ? 'Display Board Studio was closed. Open it again.' : ''; }, function () {
     hang().then(report); readNotices().then(function () { if (!player.on() && notices.some(noticeOn)) { var p = document.querySelector('.lockpage'); if (p) p.remove(); play(true); } });
   });
@@ -90,7 +92,7 @@
   setInterval(function () { if (!player.on() && !document.querySelector('.lockpage') && document.activeElement.tagName !== 'INPUT') host.info().then(function (i) { if (i.code !== info.code || i.address !== info.address) home(); }, function () {}); }, 5000);
   fontsReady().then(hang).then(readNotices).catch(function () {}).then(read).catch(function () { note = 'The saved board could not be read. Send it again.'; }).then(function () {
     boot.works();
-    if (show) host.clean(mediaOf(show));
+    tidy();
     if (show || notices.some(noticeOn)) play(true); else home();
     report();
   });

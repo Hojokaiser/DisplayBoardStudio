@@ -21,6 +21,12 @@ var host = (function () {
       return r;
     });
   }
+  // A browser has six lines to the program. Slow answers may use three of them, so that pictures always come through.
+  var asking = 0, line = [];
+  function nextInLine() { while (asking < 3 && line.length) line.shift()(); }
+  function inLine(ask) {
+    return new Promise(function (ok, no) { line.push(function () { function end() { asking--; nextInLine(); } asking++; ask().then(function (x) { end(); ok(x); }, function (e) { end(); no(e); }); }); nextInLine(); });
+  }
   function choose(accept, many) {
     return new Promise(function (ok) {
       var i = document.createElement('input');
@@ -92,16 +98,18 @@ var host = (function () {
       }, Promise.resolve([]));
     },
     fetch: function (url) {
-      return fetch('api/fetch', { method: 'POST', body: url }).then(function (r) {
-        return r.text().then(function (t) {
-          if (!r.ok) throw new Error(WHY[t] || WHY.http);
-          return shape(+r.headers.get('X-Status'), t);
+      return inLine(function () {
+        return fetch('api/fetch', { method: 'POST', body: url }).then(function (r) {
+          return r.text().then(function (t) {
+            if (!r.ok) throw new Error(WHY[t] || WHY.http);
+            return shape(+r.headers.get('X-Status'), t);
+          });
         });
       });
     },
     // The shop's till: what to do, which till, then values, one per line.
     till: function (l) { return post('till', l.join('\n')).then(function (r) { return r.text().then(function (t) { return shape(+r.headers.get('X-Status'), t); }); }); },
-    check: function (a) { return post('check', a).then(function (r) { return r.json(); }); },
+    check: function (a) { return inLine(function () { return post('check', a).then(function (r) { return r.json(); }); }); },
     stats: function () { return fetch('api/stats').then(function (r) { return r.json(); }); },
     clean: function (keep) { return post('clean', keep.join('\n')); },
     // 'board' or 'screen': what this device is from now on.

@@ -49,13 +49,19 @@
   }
   function elements(list) { return list.map(function (l) { return element(l[0], Object.assign({ x: l[1], y: l[2], w: l[3], h: l[4] }, l[5])); }); }
   function layout(name) { return elements(LAYOUTS[name]); }
+  // A board from a newer version can have cards and things that this one doesn't know. They stay on it as they are, and show nothing here.
+  function meet(s) {
+    function add(o, t, v) { if (!o[t]) Object.defineProperty(o, t, { value: v }); } // not in the lists to choose from
+    s.slides = s.slides.filter(function (c) { return c && c.type; });
+    s.slides.forEach(function (c) { if (!c.id) c.id = uid(); add(KINDS, c.type, ['From a newer version', '', '#7a8699']); add(ICON, c.type, ICON.page); if (c.els) c.els = c.els.filter(function (e) { return e && e.type; }); (c.els || []).forEach(function (e) { if (!e.id) e.id = uid(); add(ELEMENTS, e.type, ['From a newer version', {}]); add(ICON, e.type, EICON[e.type] || ICON.page); }); });
+  }
   function newShow(name) { return useBrand({ id: uid(), name: name, shape: 'wide', theme: 'slate', first: null, slides: [] }); }
 
   // ---- Changing things: every change can be undone and is saved by itself
   function before(key) {
     if (key && key === lastKey) return;
     lastKey = key || '';
-    undo.push(JSON.stringify(state)); if (undo.length > 60) undo.shift(); redo = [];
+    undo.push(JSON.stringify(state)); var all = undo.reduce(function (n, t) { return n + t.length; }, 0); while (undo.length > 60 || (all > 2e7 && undo.length > 5)) all -= undo.shift().length; redo = [];
     $undo.disabled = false; $redo.disabled = true;
   }
   // dirty: something isn't on its way to the disk yet. Saves go one after the other, so an older one can't win.
@@ -250,8 +256,22 @@
     c.children[2].children[0].textContent = label(s);
     c.children[2].children[1].textContent = inFlow ? info(s) : 'Not playing. Drag it to put it back.';
     c.setAttribute('aria-label', KINDS[s.type][0] + ': ' + label(s));
-    mount(c.children[0], s, show);
+    var pic = looks(s); if (pic && c.pic === pic) return; // looks the same as before
+    if (drawEnd && Date.now() > drawEnd) { c.pic = ''; if (later.indexOf(s.id) < 0) later.push(s.id); return; }
+    mount(c.children[0], s, show); c.pic = pic;
   }
+  // All that the picture of a card depends on, or '' when it also depends on the time or on data from elsewhere.
+  function looks(s) {
+    var t = JSON.stringify([Object.assign({}, s, { x: 0, y: 0, next: 0 }), Object.assign({}, show, { slides: 0, name: 0, first: 0 })]);
+    return /^(menu|advert|numbers|page)$/.test(s.type) && !/"(link|data|when|unless|hosts|pc)":|"type":"(?!(text|media|menu|numbers|qr|box|page|advert)")/.test(t) ? t : '';
+  }
+  // A large board is drawn in pieces, so that the window answers meanwhile.
+  var later = [], drawEnd = 0, drawing;
+  function drawLater() {
+    clearTimeout(drawing); if (!later.length) return;
+    drawing = setTimeout(function () { var l = later; later = []; inPieces(l.map(card).filter(Boolean)); }, 15);
+  }
+  function inPieces(l) { drawEnd = Date.now() + 60; try { l.forEach(drawCard); } finally { drawEnd = 0; } drawLater(); }
   function drawChoice(s) {
     var c = cards[s.id], inFlow = flowAll(show).indexOf(s) >= 0;
     if (!c) {
@@ -265,7 +285,7 @@
   function place(s) { var c = cards[s.id]; if (c) { c.style.left = s.x + 'px'; c.style.top = s.y + 'px'; } }
   function drawFlow() {
     Object.keys(cards).forEach(function (id) { if (!card(id)) { cards[id].remove(); delete cards[id]; } });
-    show.slides.forEach(drawCard);
+    later = []; inPieces(show.slides);
     $empty.hidden = show.slides.length > 0;
     drawLines(); pan();
   }
@@ -323,7 +343,7 @@
       if (!moved) return cancelled ? null : tap(id, v);
       if (cancelled) { s.x = ox; s.y = oy; undo.pop(); return drawFlow(); }
       detach(s); insertAfter(s, hot.from); tidy();
-      drawFlow(); save();
+      drawFlow(); drawPanel(); save(); // an open Choice tells what is on its paths
     });
   }
   // One press opens the card's form, two open the card itself, large, with things to drag onto it.
@@ -355,7 +375,7 @@
     track(e, function (v) {
       var p = world(v); over = cardAt(p, s.id);
       drawLines(null, [over ? over.x + size().w : p.x, over ? over.y + port() : p.y, x, y]);
-    }, function (v, cancelled) { if (!cancelled && over) change(function () { over.next = s.id; tidy(); }); drawFlow(); });
+    }, function (v, cancelled) { if (!cancelled && over) { change(function () { over.next = s.id; tidy(); }); drawPanel(); } drawFlow(); });
   }
   function canvasDown(e) {
     if (e.target.closest('button,.card')) return;
@@ -414,6 +434,15 @@
       return list.filter(function (m, i) { return r[i]; }).map(function (m) { var o = { file: m.file, name: m.name, r: Math.round(m.r * 1000) / 1000 || 1 }; if (m.src) o.src = m.src; return o; });
     });
   }
+  // Finds this card, thing or line again when its file has arrived. Gives null, and says so, if it is gone.
+  function hold(o) {
+    var still = sameBoard(), at = seek(o); at = at && at.concat(o.name);
+    function seek(o) { var r = null; show.slides.forEach(function (c) { [c].concat(c.els || []).forEach(function (s) { var i = (s.rows || []).indexOf(o); if (s === o || i >= 0) r = [c.id, s.id, i]; }); }); return r; }
+    return function () {
+      if (!still()) return null; if (seek(o)) return o; var c = at && card(at[0]), s = c && [c].concat(c.els || []).filter(function (x) { return x.id === at[1]; })[0], r = s && at[2] >= 0 ? (s.rows || [])[at[2]] : s;
+      if (r && (at[2] < 0 || r.name === at[3])) return r; toast('Not added, because the place for it is gone. Add it again.', true); return null;
+    };
+  }
   // Files take a while. Meanwhile another board may be opened, or Undo pressed, which makes new cards of all of them.
   function sameBoard() { var id = show.id; return function () { if (show.id === id) return true; toast('Not added, because another board was opened meanwhile. Add it again there.', true); return false; }; }
   function placeNow(line) { // undefined: at the end
@@ -431,6 +460,7 @@
 
   // ---- Windows on top
   // The same window again: only its contents change, without closing, jumping or losing your place.
+  function isOpen(title) { return !!dialog.now && dialog.now.title === title; }
   function dialog(title, body, wide) {
     var now = dialog.now;
     if (now && now.title === title && now.wide === !!wide && now.d.parentNode) {
@@ -439,7 +469,7 @@
       box.scrollTop = body.getAttribute('data-top') ? 0 : top; if (i >= 0) { if (!same || same.disabled) { box.tabIndex = -1; same = box; } same.focus({ preventScroll: true }); }
       return now.close;
     }
-    var old = document.activeElement, began, d = h('div.shade', { onpointerdown: function (e) { began = e.target; }, onclick: function (e) { if (e.target === d && began === d) close(); } },
+    var old = document.activeElement, began, born = Date.now(), d = h('div.shade', { onpointerdown: function (e) { began = Date.now() - born > 400 && e.target; }, onclick: function (e) { if (e.target === d && began === d) close(); } }, // not the second click of a double click
       h('div.dialog' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div.dhead', null, h('h2', null, title), h('button.quiet', { onclick: function () { close(); } }, 'Close')), body));
     function key(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
     function close() { if (!d.parentNode) return; var b = d.firstChild.lastChild; if (b.gone) b.gone(); document.removeEventListener('keydown', key, true); d.remove(); dialog.close = dialog.now = null; if (old && old.focus) old.focus(); }
@@ -462,13 +492,15 @@
       $news = h('div.news', { role: 'status' }, h('span', null, r.n === 1 ? '1 update is ready' : r.n + ' updates are ready'), h('button.quiet', { onclick: function () { done(); updates.dialog(); } }, 'See it'), h('button.quiet', { onclick: done }, 'Later')); document.body.appendChild($news);
     });
   }
+  // The second click of a double click must not take away the next one, which is in its place by then.
+  function once() { var t = Date.now(); if (t - once.at < 450) return false; once.at = t; return true; } once.at = 0;
   function showsDialog() {
     var $upd = h('button' + (news ? '.primary' : ''), { onclick: updates.dialog }, news ? 'Updates (' + news + ')' : 'Updates');
     var close = dialog('Your boards', h('div', null, state.shows.map(function (s) {
       return h('div.showrow', null, h('button' + (s === show ? '.on' : ''), { onclick: function () { close(); state.current = s.id; pickShow(s.id); save(); } }, h('b', null, s.name), h('span', null, s.slides.length + (s.slides.length === 1 ? ' card' : ' cards'))),
-        h('button.quiet', { onclick: function () { change(function () { var c = JSON.parse(JSON.stringify(s)); c.id = uid(); c.name = s.name + ' (copy)'; state.shows.push(c); }); showsDialog(); } }, 'Copy'),
+        h('button.quiet', { onclick: function () { if (!once()) return; change(function () { var c = JSON.parse(JSON.stringify(s)); c.id = uid(); c.name = s.name + ' (copy)'; state.shows.push(c); }); showsDialog(); } }, 'Copy'),
         h('button.quiet', { onclick: function () {
-          change(function () { state.shows.splice(state.shows.indexOf(s), 1); if (!state.shows.length) state.shows.push(newShow('My board')); if (s === show) state.current = state.shows[0].id; });
+          if (!once()) return; change(function () { state.shows.splice(state.shows.indexOf(s), 1); if (!state.shows.length) state.shows.push(newShow('My board')); if (s === show) state.current = state.shows[0].id; });
           pickShow(state.current); showsDialog(); toast('Deleted. Press Undo to get it back.');
         } }, 'Delete'));
     }), h('div.buttons', null, h('button.primary', { onclick: templates.open }, 'Make a new board'),
@@ -548,13 +580,14 @@
     picked: function (o, own) { if (pg) { row = own !== o ? o : null; if (own && own !== pg) pel = own.id; frameBar(); } else lists.pick(o === own ? null : o); },
     grow: function (e, by) { if (pg.auto) { e.h = Math.min(60, e.h * by); inOrder(); return; } var w = Math.min(100 - e.x, e.w * by), t = Math.min(100 - e.y, e.h * by); e.w = cut(Math.max(e.w, w)); e.h = cut(Math.max(e.h, t)); },
     remove: function (o, s) { if (!s) return removeElement(o); row = null; change(function () { s.rows.splice(s.rows.indexOf(o), 1); }); drawPanel(); fresh(); if (pg) drawStage(); lists.draw(); } });
-  function mediaDialog(e) { var close = dialog('Picture or video', h('div.buttons', null, h('button.primary', { onclick: function () { close(); use(host.pick(false, adding)); } }, 'From this device'), h('button', { onclick: function () { use(free.pictures()); } }, 'Free pictures'))); function use(files) { files.then(good).then(function (l) { if (l.length) { change(function () { e.media = l[0]; }); again(); } }).catch(noRoom); } }
+  function mediaDialog(e) { var close = dialog('Picture or video', h('div.buttons', null, h('button.primary', { onclick: function () { close(); use(host.pick(false, adding)); } }, 'From this device'), h('button', { onclick: function () { use(free.pictures()); } }, 'Free pictures'))); function use(files) { putMedia(e, files); } }
+  function putMedia(e, files) { var at = hold(e); files.then(good).then(function (l) { var q = l.length && at(); if (q) { change(function () { q.media = l[0]; }); again(); } }).catch(noRoom); }
   function frameBar() { // the bar for the chosen element, or for a row in it
     var e = pel && part(pel), W = $stage.clientWidth, H = $stage.clientHeight; if (!e) { row = null; return inline.bar(null); } if (row && (e.rows || []).indexOf(row) < 0) row = null;
     inline.bar({ stage: $stage, box: [e.x * W / 100, e.y * H / 100, e.w * W / 100, e.h * H / 100], o: row || e, kind: row ? 'row' : e.type === 'text' ? 'text' : 'element', s: row && e });
   }
   function addBlock(b, more) {
-    var e = addElement(b[1], Object.assign({}, b[2] || {}, more || {})); if (b[2]) { var w = b[2].is; change(function () { become(e, w); }, 'new' + e.id); drawStage(); }
+    var e = addElement(b[1], Object.assign({}, b[2] || {}, more || {}), b[2] && function (e) { become(e, b[2].is); });
     if (b[3]) connectDialog(e, { dialog: dialog, toast: toast, change: change, again: again, uid: uid }); else if (b[1] === 'text') inline.at($stage, e, 'text'); else if (b[1] === 'media') mediaDialog(e);
   }
   function plus(p, zone, last) {
@@ -569,8 +602,8 @@
   var free = freePart({ dialog: dialog, toast: toast, show: function () { return show; } }), video = videoPart({ show: function () { return show; }, dialog: dialog, toast: toast, label: label, music: musicBox, time: schedule.time, billboard: function () { billboard.open(); } });
   // Music for videos, and for the screen if someone wants it there.
   function musicBox(then) {
-    var m = show.music; function use(p) { p.then(function (x) { if (x) change(function () { show.music = { file: x.file, name: x.name, vol: 60 }; if (x.src) show.music.src = x.src; }); then(); }).catch(function () { toast('That could not be added.', true); }); }
-    if (!m) return h('div.buttons', null, h('button', { onclick: function () { use(free.music().then(function (l) { return l[0]; })); } }, 'Free music'), h('button', { onclick: function () { use(host.pickSound()); } }, 'From this device'));
+    var m = show.music; function use(p, back) { var still = sameBoard(), was = dialog.now; p.then(function (x) { if (x && !still()) return; if (x) change(function () { show.music = { file: x.file, name: x.name, vol: 60 }; if (x.src) show.music.src = x.src; }); if (back || dialog.now === was) then(); }).catch(noRoom); }
+    if (!m) return h('div.buttons', null, h('button', { onclick: function () { use(free.music().then(function (l) { return l[0]; }), true); } }, 'Free music'), h('button', { onclick: function () { use(host.pickSound()); } }, 'From this device'));
     var a = h('audio', { src: 'media/' + m.file, controls: true, preload: 'metadata' }); a.volume = (m.vol === undefined ? 60 : m.vol) / 100;
     return h('div.musicbox', null, h('b', null, m.name), a, h('label.secs', null, 'Volume', h('input', { type: 'range', min: 5, max: 100, value: m.vol === undefined ? 60 : m.vol, oninput: function () { var v = +this.value; a.volume = v / 100; change(function () { m.vol = v; }, 'vol'); } })),
       h('label.check', null, h('input', { type: 'checkbox', checked: !!m.screen, onchange: function () { var v = this.checked; change(function () { m.screen = v; }); } }), 'Also play it on the screen'), h('button.quiet', { onclick: function () { change(function () { delete show.music; }); then(); } }, 'Remove'));
@@ -621,7 +654,7 @@
     function use(all) { set('bg', b.bg); change(function () { (all ? state.shows : [show]).forEach(useBrand); }); drawFlow(); drawPanel(); toast(all ? 'All boards use your brand now' : '“' + show.name + '” uses your brand now'); }
     dialog('Your brand', h('div', null, h('p', null, 'Set this once. Every new board starts with it.'), look1,
       h('div.buttons', null, b.logo && h('img.logo', { src: 'media/' + b.logo.file, alt: 'Your logo' }), h('button', { onclick: function () {
-        host.pick(false, function () { toast('Adding…'); }).then(good).then(function (l) { l = l.filter(function (m) { return !VIDEO.test(m.file); }); if (l.length) { set('logo', l[0]); brandDialog(); } }).catch(function () { toast('That could not be added.', true); });
+        host.pick(false, function () { toast('Adding…'); }).then(good).then(function (l) { l = l.filter(function (m) { return !VIDEO.test(m.file); }); if (l.length) { set('logo', l[0]); if (isOpen('Your brand')) brandDialog(); } }).catch(noRoom);
       } }, b.logo ? 'Change logo' : 'Add a logo'), b.logo && h('button.quiet', { onclick: function () { set('logo'); brandDialog(); } }, 'Remove')),
       h('div.buttons', null, colour('bg', 'Background'), colour('accent', 'Prices and bars')),
       h('div.buttons', null, h('label.colour', null, 'Currency', h('input.sign', { value: b.sign || '', maxlength: 5, placeholder: 'R, €, $', onchange: function () { set('sign', this.value.trim()); brandDialog(); } })), b.sign && h('label.check', null, h('input', { type: 'checkbox', checked: !!b.after, onchange: function () { set('after', this.checked); brandDialog(); } }), 'After the price')),
@@ -636,8 +669,8 @@
   }
   function openFile(done) {
     host.importShow(function () { toast('Opening…'); }).then(function (s) {
-      if (!s) return; if (!s.slides) throw new Error('That isn’t a Display Board Studio file.');
-      s.id = uid(); change(function () { state.shows.push(s); state.current = s.id; }); done(); pickShow(s.id);
+      if (!s) return; if (!Array.isArray(s.slides)) throw new Error('That isn’t a Display Board Studio file.');
+      meet(s); s.id = uid(); s.name = String(s.name || 'My board'); change(function () { state.shows.push(s); state.current = s.id; }); done(); pickShow(s.id);
     }).catch(function (e) { toast(e.message, true); });
   }
   // Small drawings for the first page. "Edit" shows the user's own board as soon as there is one.
@@ -679,7 +712,7 @@
     page.querySelector('.choice,.board,button').focus();
   }
   function lookDialog() {
-    function set(fn) { change(fn); drawFlow(); drawPanel(); if (pg) drawStage(); lists.draw(); lookDialog(); }
+    var still = sameBoard(); function set(fn) { change(fn); drawFlow(); drawPanel(); if (pg) drawStage(); lists.draw(); if (isOpen('Look')) lookDialog(); }
     function swatch(id, name) { return h('button.swatch.t-' + id + (show.theme === id ? '.on' : ''), { onclick: function () { set(function () { show.theme = id; if (id === 'own' && !show.own) show.own = { bg: '#24344d', accent: '#ffc21a' }; }); } }, h('b', null, name), h('i')); }
     var own = show.own || { bg: '#24344d', accent: '#ffc21a' }, o = swatch('own', 'Your colours'); o.style.cssText = '--bg:' + own.bg + ';--accent:' + own.accent + ';--ink:' + (contrast(own.bg, '#ffffff') > contrast(own.bg, '#14181f') ? '#fff' : '#14181f');
     function colour(k, t) { return h('label.colour', null, t, h('input', { type: 'color', value: own[k], onchange: function () { var v = this.value; set(function () { show.own[k] = v; }); } })); }
@@ -688,7 +721,7 @@
       h('h3', null, 'Music'), musicBox(lookDialog), h('h3', null, 'Screen'), h('div.seg', null, [['wide', 'Wide'], ['tall', 'Tall'], ['turned', 'Tall, on a TV turned on its side']].map(function (x) {
         return h('button' + (!show.bill && show.shape === x[0] ? '.on' : ''), { onclick: function () { set(function () { show.shape = x[0]; delete show.bill; tidy(); }); fitAll(); } }, x[1]);
       }), h('button' + (show.bill ? '.on' : ''), { onclick: billboard.open }, show.bill ? 'Billboard, ' + show.bill.w + ' × ' + show.bill.h : 'Billboard')), h('label.check', null, h('input', { type: 'checkbox', checked: !show.keep, onchange: function () { var v = this.checked; set(function () { if (v) delete show.keep; else show.keep = true; }); } }), 'Rearrange this board to fill screens of another shape'), h('h3', null, 'Logo'), h('div.buttons', null, show.logo && h('img.logo', { src: 'media/' + show.logo.file, alt: 'Your logo' }), h('button', { onclick: function () {
-        host.pick(false, function () { toast('Adding…'); }).then(good).then(function (l) { l = l.filter(function (m) { return !VIDEO.test(m.file); }); if (l.length) set(function () { show.logo = l[0]; }); }).catch(function () { toast('That could not be added.', true); });
+        host.pick(false, function () { toast('Adding…'); }).then(good).then(function (l) { l = l.filter(function (m) { return !VIDEO.test(m.file); }); if (l.length && still()) set(function () { show.logo = l[0]; }); }).catch(noRoom);
       } }, show.logo ? 'Change logo' : 'Add a logo'), show.logo && h('button.quiet', { onclick: function () { set(function () { delete show.logo; }); } }, 'Remove'))));
   }
 
@@ -742,7 +775,7 @@
         }, function (v, c) { if (!c && to !== i) change(function () { rows.splice(i, 1); rows.splice(to, 0, r); follow(r); }); again(); });
       } }, '⠿');
       cols.forEach(function (c, n) { if (cols.length > 1 && c[0] === r) list.appendChild(h('div.colname', null, 'Column ' + 'ABC'[n])); });
-      list.appendChild(h('div.row' + (r.head ? '.ishead' : ''), { ondragover: function (e) { if (s.type === 'menu') e.preventDefault(); }, ondrop: function (e) { if (s.type !== 'menu' || r.head || !e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); setPhoto(r, host.addFiles([e.dataTransfer.files[0]], adding)); } }, h('div.r1', null, grip, parts, h('button.x', { title: 'Remove', 'aria-label': 'Remove', onclick: function () { change(function () { rows.splice(i, 1); }); again(); } }, '✕')),
+      list.appendChild(h('div.row' + (r.head ? '.ishead' : ''), { ondragover: function (e) { if (s.type === 'menu') e.preventDefault(); }, ondrop: function (e) { if (s.type !== 'menu' || r.head || !e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); setPhoto(r, host.addFiles([e.dataTransfer.files[0]], adding)); } }, h('div.r1', null, grip, parts, h('button.x', { title: 'Remove', 'aria-label': 'Remove', onclick: function () { if (!once()) return; change(function () { rows.splice(i, 1); }); again(); } }, '✕')),
         s.type === 'menu' && !r.head && h('div.r2', null, dishPhoto(r), field(r, 'desc', 'Description (optional)'), h('label.check', null, h('input', { type: 'checkbox', checked: !!r.off, onchange: function () { var v = this.checked; change(function () { r.off = v; }); fresh(); } }), 'Sold out')),
         s.type === 'numbers' && h('details.r3', { open: !!(r.warn || r.bad) }, h('summary', null, 'Show a warning'), h('div', null, labelled('Watch at', field(r, 'warn', '20', { inputmode: 'decimal' })), labelled('Problem at', field(r, 'bad', '40', { inputmode: 'decimal' }))))));
     });
@@ -754,8 +787,9 @@
   function noRoom() { toast('That could not be added. Is there enough free space?', true); }
   // A photo beside a dish is shown small. Kept at full size, a menu with many would need hundreds of MB of memory on every screen.
   function setPhoto(r, files) {
+    var at = hold(r);
     files.then(good).then(function (l) { var m = l.filter(function (x) { return !VIDEO.test(x.file); })[0]; return m && photo.smaller('media/' + m.file, r.type === 'menu' ? 2160 : 1280).then(function (b) { return b ? host.put(b.blob, b.ext) : m.file; }, function () { return m.file; }).then(function (f) { m.file = f; return m; }); })
-      .then(function (m) { if (!m) return; change(function () { r.photo = m; }); again(); toast('Added'); }).catch(noRoom);
+      .then(function (m) { var q = m && at(); if (!q) return; change(function () { q.photo = m; }); again(); toast('Added'); }).catch(noRoom);
   }
   function dishPhoto(r) {
     return h('button.dish', { title: r.photo ? 'Change the photo' : 'Add a photo of this', 'aria-label': (r.photo ? 'Change the photo of ' : 'Add a photo of ') + (r.name || 'this item'), onclick: function () { photoDialog(r); } }, r.photo ? h('img', { src: 'media/' + r.photo.file, alt: '' }) : 'Photo');
@@ -764,12 +798,13 @@
       if (!r.photo) { var c1 = dialog('Photo of ' + (r.name || 'this item'), h('div.buttons', null, h('button.primary', { onclick: function () { c1(); setPhoto(r, host.pick(false, adding)); } }, 'From this device'), h('button', { onclick: function () { setPhoto(r, free.pictures()); } }, 'Free pictures'))); return; }
       var close = dialog(r.name || 'Photo', h('div', null, partPicker(r.photo), cutButton(r, 'photo'), h('div.buttons', null, h('button.primary', { onclick: function () { close(); setPhoto(r, host.pick(false, adding)); } }, 'Change photo'), h('button', { onclick: function () { setPhoto(r, free.pictures()); } }, 'Free pictures'), h('button.danger', { onclick: function () { close(); change(function () { delete r.photo; }); again(); } }, 'Remove photo'))));
   }
-  // o[key] is the picture; after(part) may fit its box to what is left.
+  // o[key] is the picture; after(o, r) may fit its box to what is left.
+  function other() { toast('The photo was changed meanwhile, so this was not used.', true); }
   function cutButton(o, key, after) {
     var m = o[key]; if (!m || /\.gif$|\.(mp4|m4v|webm|mov|mkv|ogv)$/i.test(m.file)) return null;
     return h('div.buttons', null, h('button', { onclick: function () { effectsFor(o, key); } }, m.fx ? 'Change the effect' : 'Effects'), h('button', { onclick: function () {
-      cutout.open(m.file, dialog, track, function (blob, r, part) {
-        host.put(blob, 'png').then(function (file) { change(function () { o[key] = { file: file, name: m.name, r: Math.round(r * 1000) / 1000, cut: true }; if (m.src) o[key].src = m.src; if (after) after(r, part); }); again(); toast('Cut out. Undo brings the background back.'); }).catch(noRoom);
+      var at = hold(o); cutout.open(m.file, dialog, track, function (blob, r) {
+        host.put(blob, 'png').then(function (file) { var q = at(); if (!q) return; if (!q[key] || q[key].file !== m.file) return other(); change(function () { q[key] = { file: file, name: m.name, r: Math.round(r * 1000) / 1000, cut: true }; if (m.src) q[key].src = m.src; if (after) after(q, r); }); again(); toast('Cut out. Undo brings the background back.'); }).catch(noRoom);
       });
     } }, 'Cut out, remove background'));
   }
@@ -780,14 +815,14 @@
   // The photo with the effect is a new picture; the original stays, to change the effect or to go back.
   function effectsFor(o, key) {
     var m = o[key], from = m.fx ? m.fx.from : m.file;
-    function put(file, fx) { if (o[key] !== m) return toast('The photo was changed meanwhile, so the effect was not used.', true); change(function () { var n = Object.assign({}, m, { file: file }); if (fx) n.fx = fx; else delete n.fx; o[key] = n; }); again(); toast(fx ? 'Effect added. Undo takes it away.' : 'The original photo is back.'); }
+    var at = hold(o); function put(file, fx) { var q = at(); if (!q) return; if (!q[key] || q[key].file !== m.file) return other(); change(function () { var n = Object.assign({}, m, { file: file }); if (fx) n.fx = fx; else delete n.fx; q[key] = n; }); again(); toast(fx ? 'Effect added. Undo takes it away.' : 'The original photo is back.'); }
     lazy(['looks.js', 'effects.js']).then(function () { effects.open(m, dialog, function (blob, ext, fx) { if (!blob) return put(from); host.put(blob, ext).then(function (file) { fx.from = from; put(file, fx); }).catch(noRoom); }); }, function () { toast('Effects could not be opened. Open the app again.', true); });
   }
   // Keeps what is left of the picture as big as it was.
-  function fitCut(e) { return function (r) {
+  function fitCut(e, r) {
     var px = ratio(), w = e.w, H = w * px / r; if (H > e.h) { H = e.h; w = H * r / px; }
     e.x = cut(e.x + (e.w - w) / 2); e.y = cut(e.y + (e.h - H) / 2); e.w = cut(w); e.h = cut(H); e.fit = 'contain';
-  }; }
+  }
   // Press the face or the food: that part stays in view, whatever shape the picture gets.
   function partPicker(m) {
     var at = m.at || [50, 50], dot = h('i'), box;
@@ -813,10 +848,13 @@
     });
     pick(pel); fresh(); toast('Added');
   }
+  function toPage(p) { // files take a while: only for the page that is open now
+    var on = pg.id, still = sameBoard(); return function (l) { if (!l.length || !still()) return; if (pg && pg.id === on) placeMedia(l, p); else toast('Not added, because the page was closed meanwhile.', true); };
+  }
   function pasted(e) {
     if (/INPUT|TEXTAREA/.test(e.target.tagName) && [].indexOf.call(e.clipboardData && e.clipboardData.types || [], 'text/plain') >= 0) return; // words with a picture of them, as from Excel
     var fs = [].slice.call(e.clipboardData && e.clipboardData.files || []).filter(function (f) { return /^(image|video)\//.test(f.type) || !f.type; }); if (!fs.length && pg && clip && !/INPUT|TEXTAREA/.test(e.target.tagName) && !document.querySelector('.shade,.home')) { e.preventDefault(); return putIn(clip); } if (!fs.length || !role || document.querySelector('.shade,.home') || player.on()) return;
-    e.preventDefault(); var still = sameBoard(), on = pg && pg.id; host.addFiles(fs, adding).then(function (l) { return on ? good(l).then(function (g) { if (!g.length) return; if (pg && pg.id === on) placeMedia(g); else toast('Not added, because the page was closed meanwhile.', true); }) : addMedia(l, {}, still); }).catch(noRoom);
+    e.preventDefault(); var still = sameBoard(), put = pg && toPage(); host.addFiles(fs, adding).then(function (l) { return put ? good(l).then(put) : addMedia(l, {}, still); }).catch(noRoom);
   }
   function pasteDialog(s) {
     var hint = { menu: 'Mains:\nBeef burger 95.00\nGrilled chicken 110.00', numbers: 'Sales 128\nOpen tickets 23', workload: 'Person 1  6/10\nPerson 2  9/10', servers: 'Website shop.com\nTill 192.168.1.5' }[s.type];
@@ -844,6 +882,7 @@
     return labelled(text, h('select', { onchange: function () { var v = +this.value; change(function () { o.every = v; }); } }, [[10, '10 seconds'], [30, '30 seconds'], [60, 'minute'], [300, '5 minutes'], [900, '15 minutes']].map(function (x) { return h('option', { value: x[0], selected: (o.every || def) === x[0] }, x[1]); })));
   }
   function content(s) {
+    if (!KINDS.propertyIsEnumerable(s.type) && !pg) return [h('p.soft', null, 'This card was made with a newer version of Display Board Studio. Update the app to change it.')];
     if (s.type === 'page') return [labelled('Name', field(s, 'name', 'Name of this page')), h('div.buttons', null, h('button.primary', { onclick: function () { design(s); } }, 'Open the page builder'))];
     if (s.type === 'advert') {
       var vid = s.media && VIDEO.test(s.media.file);
@@ -860,7 +899,7 @@
         s.media && h('div.seg', null, [['cover', 'Fill the screen'], ['contain', 'Show all of it']].map(function (x) { return h('button' + ((s.fit || 'cover') === x[0] ? '.on' : ''), { onclick: function () { change(function () { s.fit = x[0]; }); again(); } }, x[1]); })),
         labelled('Big words', field(s, 'title', s.media ? 'Optional' : 'For example: Two for one today')), labelled('Small words', field(s, 'text', 'Optional')),
         vid && tick('Play the whole video', s.full !== false, function (v) { s.full = v; }), vid && tick('Play its sound', !!s.sound, function (v) { s.sound = v; }),
-        s.media && !vid && s.fit !== 'contain' && partPicker(s.media), s.media && !vid && cutButton(s, 'media', function () { s.fit = 'contain'; }), s.media && !vid && tick('Slow zoom', !!s.zoom, function (v) { s.zoom = v; })];
+        s.media && !vid && s.fit !== 'contain' && partPicker(s.media), s.media && !vid && cutButton(s, 'media', function (q) { q.fit = 'contain'; }), s.media && !vid && tick('Slow zoom', !!s.zoom, function (v) { s.zoom = v; })];
     }
     var el = !!pg, linkable = s.type !== 'servers', on = s.link && s.link.on;
     return [!el && !on && !player.on() && !lists.card() && h('div.buttons', null, h('button.primary', { onclick: function () { openCard(s); } }, icon('page'), 'Open it large and drag')), !el && labelled('Title', field(s, 'title', 'Title')), !el && labelled('Line below the title', field(s, 'sub', 'Optional')),
@@ -884,7 +923,27 @@
       })));
   }
   function time(w, k) { return timeField('time', w[k], k, function (v) { change(function () { w[k] = v; if (w.part) delete w.part; }); }, again); }
+  // A field tells of its change when it is left. Drawing the panel at once would take away the field or the button that is just being pressed,
+  // so that waits until the press or the Tab has arrived. Then the same field has the focus again.
+  var late = false, pressed = false, keys = '';
+  function lateNow() { if (late && !pressed) drawPanel(); }
+  ['pointerdown', 'pointerup', 'pointercancel'].forEach(function (t) { window.addEventListener(t, function () { pressed = t === 'pointerdown'; keys = ''; if (late) setTimeout(lateNow); }, true); });
+  window.addEventListener('keydown', function (e) { pressed = false; keys = e.key; }, true);
+  function controls() { return [].slice.call($panel.querySelectorAll('input,select,textarea,button,summary')); }
+  function called(x) { var l = x.closest('label,.f'); return x.tagName + (x.getAttribute('aria-label') || x.title || (l && l.firstChild && x.tagName !== 'BUTTON' ? l.firstChild : x).textContent).slice(0, 60); }
   function drawPanel() {
+    var ev = window.event, a = document.activeElement, all, n, nth, from, to;
+    if (ev && ev.type === 'change' && $panel.contains(ev.target)) {
+      if (!/^(text|search|url|number|time|date|datetime-local|textarea)$/.test(ev.target.type)) pressed = false; // chosen, not left
+      late = true; setTimeout(lateNow); setTimeout(function () { pressed = false; lateNow(); }, 700); return;
+    }
+    late = false;
+    if (a && $panel.contains(a) && (keys || a.tagName !== 'BUTTON')) { all = controls(); n = called(a); nth = all.slice(0, all.indexOf(a)).filter(function (x) { return called(x) === n; }).length; try { from = a.selectionStart; to = a.selectionEnd; } catch (e) {} }
+    panelNow();
+    if (!n || document.activeElement !== document.body) return; a = controls().filter(function (x) { return called(x) === n; })[nth]; if (!a || a.disabled) return;
+    a.focus({ preventScroll: true }); if (keys === 'Tab' && a.select) a.select(); else if (typeof from === 'number') try { a.setSelectionRange(from, to); } catch (e) {}
+  }
+  function panelNow() {
     if (pg) { var e0 = pel && part(pel); if (row && e0 && (e0.rows || []).indexOf(row) >= 0) return drawRowPanel(row, e0); return drawElPanel(); }
     if (lists.chosen()) return drawRowPanel(lists.chosen(), lists.card());
     var s = sel && card(sel), top = $panel.scrollTop;
@@ -906,8 +965,8 @@
   function pickShow(id, keep) {
     if (pg) closeDesign(); lists.close();
     show = state.shows.filter(function (s) { return s.id === id; })[0] || state.shows[0]; state.current = show.id;
-    if (!keep || !card(sel)) sel = null; if (!keep) live = {}; // a copied board has the same ids
-    Object.keys(cards).forEach(function (k) { cards[k].remove(); }); cards = {};
+    if (!keep || !card(sel)) sel = null; if (!keep) { live = {}; kept = {}; owners = {}; } // a copied board has the same ids
+    if (!keep) { Object.keys(cards).forEach(function (k) { cards[k].remove(); }); cards = {}; }
     $app.querySelector('.showname').value = show.name; if (!keep) tidy();
     drawFlow(); drawPanel(); if (!keep) fitAll();
   }
@@ -931,8 +990,8 @@
     $app.appendChild($design); document.body.classList.add('designing');
     $design.ondragover = function (e) { e.preventDefault(); };
     $design.ondrop = function (e) {
-      e.preventDefault(); e.stopPropagation(); var p = spot(e);
-      host.addFiles([].slice.call(e.dataTransfer.files), function () { toast('Adding…'); }).then(good).then(function (l) { if (l.length && pg) placeMedia(l, p); }).catch(function () { toast('That could not be added.', true); });
+      e.preventDefault(); e.stopPropagation(); if (!e.dataTransfer.files.length) return;
+      host.addFiles([].slice.call(e.dataTransfer.files), adding).then(good).then(toPage(spot(e))).catch(noRoom);
     };
     drawPanel(); drawStage();
   }
@@ -1051,7 +1110,7 @@
   }
   function frameDown(v, e, how) {
     if (v.button) return;
-    v.stopPropagation(); v.preventDefault();
+    v.stopPropagation(); v.preventDefault(); if (document.activeElement) document.activeElement.blur(); // keys are for the page now
     var hit = how === 'move' && FIELDS[e.type] && !(e.link && e.link.on) && [].filter.call($stage.querySelectorAll('.el[data-id="' + e.id + '"] .m-row,.el[data-id="' + e.id + '"] .m-head,.el[data-id="' + e.id + '"] .n-tile,.el[data-id="' + e.id + '"] .w-row'), function (n) { var r = n.getBoundingClientRect(); return v.clientX >= r.left && v.clientX <= r.right && v.clientY >= r.top && v.clientY <= r.bottom; })[0], line = hit && (hit.src || (hit.querySelector('span') || {}).src);
     if (v.ctrlKey || v.metaKey || v.shiftKey) return how === 'move' && toggle(e);
     var group = how === 'move' && also.length && chosen().indexOf(e) >= 0 && !pg.auto ? chosen().filter(function (q) { return q !== e && !q.lock; }).map(function (q) { return [q, q.x, q.y]; }) : null;
@@ -1111,11 +1170,11 @@
       if (!cancelled && p.x > -5 && p.x < 105 && p.y > -5 && p.y < 105) addBlock(b, k === 'ticker' ? { y: Math.max(0, Math.min(90, p.y - 5)) } : { at: pg.auto ? p : undefined, x: Math.max(0, Math.min(100 - d.w, p.x - d.w / 2)), y: Math.max(0, Math.min(100 - d.h, p.y - d.h / 2)) });
     });
   }
-  function addElement(k, more) {
+  function addElement(k, more, dress) {
     var e = element(k, more), n = pg.els.length % 5; if (!more && k !== 'ticker') { e.x += n * 3 - 8; e.y += n * 4 - 8; } else if (more && more.x === undefined && more.y === undefined) { e.x = cut(Math.max(2, Math.min(98 - e.w, 50 - e.w / 2 + n * 3 - 6))); e.y = cut(Math.max(2, Math.min(98 - e.h, 50 - e.h / 2 + n * 4 - 8))); }
     if (more && more.drawn) delete e.drawn; else if (k === 'qr' && show.bill) { e.h = Math.min(60, 40 * ratio()); e.w = e.h / ratio(); } else if (k === 'qr' && show.shape !== 'wide') { e.w = 30; e.h = 16.9; }
     change(function () {
-      if (!pg.auto) return pg.els.push(e);
+      if (dress) dress(e); if (!pg.auto) return pg.els.push(e);
       var len = function (z) { return inZone(pg.els, z).length; }, p = more && more.x !== undefined ? { x: more.at ? more.at.x : e.x + e.w / 2, y: more.at ? more.at.y : e.y + e.h / 2 } : null; delete e.at;
       if (isBack(e)) { e.zone = 'back'; return pg.els.unshift(e); }
       if (k === 'ticker') intoZone(pg.els, e, 'foot'); else if (p) intoZone(pg.els, e, zoneAt(zones, p), p.y); else intoZone(pg.els, e, k === 'text' && !len('top') ? 'top' : len('a') <= len('b') ? 'a' : 'b');
@@ -1188,7 +1247,7 @@
   }
   function choose(e, k, list, text) { return labelled(text, h('select', { onchange: function () { var v = this.value; change(function () { if (v) e[k] = v; else delete e[k]; }); again(); } }, list.map(function (x) { return h('option', { value: x[0], selected: String(e[k] || '') === String(x[0]) }, x[1]); }))); }
   function mediaButtons(e) {
-    function use(files) { files.then(good).then(function (l) { if (l.length) { change(function () { e.media = l[0]; }); again(); } }).catch(noRoom); }
+    function use(files) { putMedia(e, files); }
     return h('div.buttons', null, h('button' + (e.media ? '' : '.primary'), { onclick: function () { use(host.pick(false, adding)); } }, e.media ? 'Change' : 'Choose a picture or video'), h('button', { onclick: function () { use(free.pictures()); } }, 'Free pictures'), e.media && h('button.quiet', { onclick: function () { change(function () { delete e.media; }); again(); } }, 'Remove'));
   }
   function words(e, label) { return labelled(label, h('textarea', { rows: 3, value: e.text || '', oninput: function () { var v = this.value; change(function () { e.text = v; }, 'text' + e.id); fresh(); } })); }
@@ -1200,7 +1259,7 @@
     else {
       var list = !!FIELDS[e.type], w = e.type === 'text' || e.type === 'clock' || e.type === 'countdown', at = pg.els.indexOf(e);
       body = [labelled('Name', field(e, 'name', nameOf(e, true))), props.type(e), e.type === 'text' && (e.data ? h('p.soft', null, 'Live value: ' + e.text) : words(e, 'Words')), e.type === 'ticker' && words(e, 'News, one per line'), e.type === 'qr' && words(e, 'Link or words in the code'), e.type === 'media' && mediaButtons(e), list && content(e),
-        e.type === 'media' && [choose(e, 'fit', [['', 'Fill the box'], ['contain', 'Show all of it']], 'Size'), e.media && e.fit !== 'contain' && !VIDEO.test(e.media.file) && partPicker(e.media), cutButton(e, 'media', fitCut(e)), tick('Soft shadow', !!e.shadow, function (v) { e.shadow = v; }), tick('Show as a circle', !!e.circle, function (v) { e.circle = v; })], e.type === 'ticker' && choose(e, 'speed', [[1, 'Slow'], ['', 'Normal'], [3, 'Fast']], 'Speed'),
+        e.type === 'media' && [choose(e, 'fit', [['', 'Fill the box'], ['contain', 'Show all of it']], 'Size'), e.media && e.fit !== 'contain' && !VIDEO.test(e.media.file) && partPicker(e.media), cutButton(e, 'media', fitCut), tick('Soft shadow', !!e.shadow, function (v) { e.shadow = v; }), tick('Show as a circle', !!e.circle, function (v) { e.circle = v; })], e.type === 'ticker' && choose(e, 'speed', [[1, 'Slow'], ['', 'Normal'], [3, 'Fast']], 'Speed'),
         e.type === 'clock' && [choose(e, 'show', [['time', 'Time'], ['date', 'Date'], ['both', 'Time and date']], 'Shows'), tick('Use am and pm', !!e.h12, function (v) { e.h12 = v; })],
         e.type === 'countdown' && [tick('Until this card or its path ends', !!e.follow, function (v) { if (v) e.follow = true; else delete e.follow; }), e.follow ? h('p.soft', null, endsOf(show, e).length ? 'Counts down to ' + endsOf(show, e).join(' or ') + '.' : 'This card has no end time yet. Put it on a path of a Choice, or give it times.') : [tick('Count down to the same time every day', e.daily !== false, function (v) { e.daily = v; }), labelled(e.daily !== false ? 'Until' : 'Until this moment', h('input', { type: e.daily !== false ? 'time' : 'datetime-local', value: (e.daily !== false ? e.time : e.date) || '', onchange: function () { var v = this.value; change(function () { e[e.daily !== false ? 'time' : 'date'] = v; }); fresh(); } }))], labelled('Afterwards, show', field(e, 'after', 'Nothing'))],
         e.type !== 'media' && e.type !== 'qr' && e.type !== 'box' && [h('h3', null, 'Text style'), props.font(e, w ? 'words' : 'list', colours(e, 'color', 'Colour'))], h('h3', null, 'Look'), e.type !== 'media' && e.type !== 'qr' && colours(e, 'back', 'Background', 'None'),
@@ -1313,8 +1372,11 @@
   function copy() { var l = chosen(); if (l.length) { clip = JSON.parse(JSON.stringify(l)); toast(l.length > 1 ? l.length + ' things copied' : 'Copied'); } }
   function order(e, how) { change(function () { var i = pg.els.indexOf(e); pg.els.splice(i, 1); pg.els.splice(how === 'front' ? pg.els.length : how === 'back' ? 0 : Math.max(0, i + (how === 'up' ? 1 : -1)), 0, e); }); drawPanel(); drawStage(); fresh(); }
   function all() { var l = pg.els.filter(function (e) { return !e.lock; }).map(function (e) { return e.id; }); pick(l[0] || null, l.slice(1)); }
+  // The letter of a shortcut. On keyboards with other letters, such as Greek ones, the place of the key counts.
+  function keyOf(e) { return (e.ctrlKey || e.metaKey) && !/^[ -~]+$/.test(e.key) && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase(); }
   function designKey(e, k, c) {
-    var l = chosen(), go = function (fn) { e.preventDefault(); fn(); };
+    var l = chosen(), go = function (fn) { e.preventDefault(); fn(); }; if (e.defaultPrevented) return;
+    if (!c && l.length && (arrow(e) || (k === 'enter' && e.target === document.body))) return frameKey(e, part(pel) || l[0]); // chosen with the mouse
     if (c && k === 'c' && l.length) go(copy); else if (c && k === 'x' && l.length) go(function () { copy(); wipe(); }); else if (c && k === 'd') go(function () { if (l.length) putIn(l); }); else if (c && k === 'a') go(all);
     else if (c && (k === '=' || k === '+')) go(function () { studio.zoomBy(1.25); }); else if (c && k === '-') go(function () { studio.zoomBy(.8); }); else if (c && k === '0') go(function () { studio.setZoom(0); });
     else if (k === 'f5') go(showMoves); else if (k === 'escape' && studio.armed()) go(function () { studio.arm(null); }); else if (k === 'escape' && l.length) go(function () { pick(null); }); else if ((k === 'delete' || k === 'backspace') && l.length) go(function () { if (!(row && dropRow())) wipe(); });
@@ -1382,16 +1444,19 @@
     window.addEventListener('beforeunload', leaving); window.addEventListener('pagehide', function () { if (!away && (dirty || saving)) flush(true); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && dirty) flush(); });
     document.addEventListener('keydown', function (e) {
-      if (document.querySelector('.home,.shade,.manage') || player.on() || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; var k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
+      if (document.querySelector('.home,.shade,.manage') || player.on() || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; var k = keyOf(e), c = e.ctrlKey || e.metaKey;
       if (c && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); goOn(); } else if (c && k === 'z') { e.preventDefault(); goBack(); } else if (pg) designKey(e, k, c); else if (k === 'delete' && !e.defaultPrevented && lists.chosen()) { e.preventDefault(); lists.drop(); }
     });
   }
+  var kept = {};
   liveChanged = function (s) {
     player.redraw(s);
     if (cards[s.id] && card(s.id) === s && !player.on()) { drawCard(s); if (sel === s.id) preview(s); }
     var page = !cards[s.id] && !player.on() && show.slides.filter(function (c) { return (c.els || []).indexOf(s) >= 0; })[0];
     if (page) { drawCard(page); if (pg === page && !busy) drawStage(); }
-    if ((s.link && s.link.last) || s.data || (s.rows || []).some(function (r) { return r.data; })) save(true);
+    // What a link gave is kept for the next start: when it is something new, and now and then for the time it came.
+    var got = [s.link && s.link.last && s.link.last.rows, s.data && s.data.last && s.data.last.v].concat((s.rows || []).map(function (r) { return r.data && r.data.last && r.data.last.v; })).filter(function (x) { return x !== undefined && x !== null; }), t = JSON.stringify(got), k = kept[s.id];
+    if (got.length && (!k || k.t !== t || Date.now() - k.at > 600000)) { kept[s.id] = { t: t, at: Date.now() }; save(true); }
   };
   var back = window.androidBack;
   window.androidBack = function () { if (back()) return true; if (dialog.close) { dialog.close(); return true; } if (screens.back()) return true; if (campaign.close()) return true; if (pg) { closeDesign(); return true; } if (lists.card()) { lists.close(); return true; } if (sel) { select(null); return true; } return false; };
@@ -1399,9 +1464,9 @@
   setInterval(function () { if (!player.on() && !document.hidden) tickLive(watchOver(show)); }, 2000);
 
   Promise.all([takeOver(), fontsReady()]).then(host.load).then(function (t) {
-    state = t ? JSON.parse(t) : null;
-    if (!state) { state = { v: 1, shows: [newShow('My board')], screens: {} }; state.current = state.shows[0].id; }
-    build(); pickShow(state.current);
+    state = t ? JSON.parse(t) : null; if (state) state.shows = (state.shows || []).filter(function (s) { return s && Array.isArray(s.slides); });
+    if (!state || !state.shows.length) { state = { v: 1, shows: [newShow('My board')], screens: {} }; state.current = state.shows[0].id; }
+    state.shows.forEach(meet); build(); pickShow(state.current);
     var keep = []; state.shows.forEach(function (s) { keep = keep.concat(mediaOf(s, true)); }); (state.mine || []).forEach(function (m) { keep = keep.concat(mediaOf({ slides: [{ type: 'page', els: m.els }] }, true)); }); if (state.brand && state.brand.logo) keep.push(state.brand.logo.file); host.clean(keep);
     if (!pins()) role = 'manager'; else document.body.classList.add('locked');
     if (state.autoplay && flowOrder(show).length) playHere(null, true, { fit: true }); else enter();

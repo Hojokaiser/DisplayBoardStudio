@@ -24,6 +24,6 @@ png(svg(.6, False), 432).save('android/res/drawable-nodpi/icon_front.png')  # An
 for n, w, h in [('StoreLogo', 50, 50), ('Square44x44Logo', 44, 44), ('Square150x150Logo', 150, 150), ('Wide310x150Logo', 310, 150)]:
     k = min(w, h) if h < 100 else 100; p = Image.new('RGBA', (w, h)); p.paste(at(k), ((w - k) // 2, (h - k) // 2)); p.save(f'packaging/store/assets/{n}.png')
 b = Image.new('RGB', (640, 360), '#14181f'); i = png(svg(.88), 200); b.paste(i, (36, 80), i)
-f = ImageFont.truetype('ui/Inter-ExtraBold.otf', 66); d = ImageDraw.Draw(b)
+f = ImageFont.truetype('ui/Inter-ExtraBold.woff2', 66); d = ImageDraw.Draw(b)
 for n, t in enumerate(['Display', 'Board', 'Studio']): d.text((272, 66 + n * 72), t, '#f6f2ea', f)
 b.save('android/res/drawable-nodpi/banner.png')

@@ -1,16 +1,16 @@
 /* Slides are drawn at 1920x1080 (or 1080x1920) and scaled to whatever screen there is. */
-@font-face{font-family:Inter;font-weight:400;src:url(Inter-Regular.otf)}
-@font-face{font-family:Inter;font-weight:600;src:url(Inter-SemiBold.otf)}
-@font-face{font-family:Inter;font-weight:800;src:url(Inter-ExtraBold.otf)}
+@font-face{font-family:Inter;font-weight:400;src:url(Inter-Regular.woff2)}
+@font-face{font-family:Inter;font-weight:600;src:url(Inter-SemiBold.woff2)}
+@font-face{font-family:Inter;font-weight:800;src:url(Inter-ExtraBold.woff2)}
 @font-face{font-family:'Open Sans';font-weight:400;src:url(OpenSans-Regular.woff2)}
 @font-face{font-family:'Open Sans';font-weight:700;src:url(OpenSans-Bold.woff2)}
 @font-face{font-family:'Open Sans';font-weight:400;font-style:italic;src:url(OpenSans-Italic.woff2)}
 @font-face{font-family:'Source Serif 4';font-weight:400;src:url(SourceSerif4-Regular.woff2)}
 @font-face{font-family:'Source Serif 4';font-weight:700;src:url(SourceSerif4-Bold.woff2)}
 @font-face{font-family:'Source Serif 4';font-weight:400;font-style:italic;src:url(SourceSerif4-Italic.woff2)}
-@font-face{font-family:'Caladea';font-weight:400;src:url(Caladea-Regular.ttf)}
-@font-face{font-family:'Caladea';font-weight:700;src:url(Caladea-Bold.ttf)}
-@font-face{font-family:'Caladea';font-weight:400;font-style:italic;src:url(Caladea-Italic.ttf)}
+@font-face{font-family:'Caladea';font-weight:400;src:url(Caladea-Regular.woff2)}
+@font-face{font-family:'Caladea';font-weight:700;src:url(Caladea-Bold.woff2)}
+@font-face{font-family:'Caladea';font-weight:400;font-style:italic;src:url(Caladea-Italic.woff2)}
 @font-face{font-family:'Source Code Pro';font-weight:400;src:url(SourceCodePro-Regular.woff2)}
 @font-face{font-family:'Source Code Pro';font-weight:600;src:url(SourceCodePro-Semibold.woff2)}
 .slide{position:relative;overflow:hidden;width:1920px;height:1080px;background:var(--bg);color:var(--ink);font:400 40px/1.3 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:left}

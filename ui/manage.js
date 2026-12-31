@@ -11,7 +11,7 @@ function managePart(s) {
     function state(id) { var k = s.known()[id], b = boardOf(id); return !k.board ? 'none' : !b ? 'gone' : k.print === s.print(b) ? 'new' : 'old'; }
     function sendTo(id, b) {
       var r = rows[id]; r.busy = true; r.told.textContent = 'Sending…'; r.told.className = 'state1';
-      return s.send(id, b).then(function (x) { r.busy = false; r.fail = x === 'ok' ? '' : x === 'key' ? 'Needs its code again.' : 'Not sent: the screen did not answer. Press Update when it is back.'; if (x !== 'ok' && x !== 'key') { s.known()[id].board = b.id; delete s.known()[id].print; d.save(); } fill(); return x; });
+      return s.send(id, b).then(function (x) { r.busy = false; if (x === 'gone' || !s.known()[id]) return x; r.fail = x === 'ok' ? '' : x === 'key' ? 'Needs its code again.' : 'Not sent: the screen did not answer. Press Update when it is back.'; if (x !== 'ok' && x !== 'key') { s.known()[id].board = b.id; delete s.known()[id].print; d.save(); } fill(); return x; });
     }
     function updateAll() { s.ids().filter(function (id) { return state(id) === 'old'; }).forEach(function (id) { sendTo(id, boardOf(id)); }); }
     function row(id) {
@@ -38,7 +38,7 @@ function managePart(s) {
       var code = h('input', { placeholder: 'Code', inputmode: 'numeric', maxlength: 7, 'aria-label': 'Code shown on ' + n }), note = h('span.note');
       return h('form.connect', { onsubmit: function (e) { e.preventDefault(); note.textContent = 'Connecting…'; host.pair(a, code.value.replace(/\D/g, '')).then(function (r) {
         if (!/^[0-9a-f]{64}$/.test(r)) { note.textContent = r === 'wrong' ? 'That code isn’t right. Look at the screen again, it may have changed.' : 'The screen didn’t answer.'; note.className = 'note bad'; return; }
-        var old = s.known()[id] || {}; s.known()[id] = Object.assign({}, old, { name: (s.found[id] || old).name || 'Screen', addr: a, key: r, seen: Date.now() }); delete s.stat[id]; d.save(); s.sync(false); fill(); s.askOne(id).then(fill);
+        var old = s.known()[id] || {}; s.known()[id] = Object.assign({}, old, { name: (s.found[id] || old).name || 'Screen', addr: a, key: r, seen: Date.now() }); delete s.known()[id].print; delete s.stat[id]; d.save(); s.sync(false); fill(); s.askOne(id).then(fill);
       }); } }, code, h('button.primary', { type: 'submit' }, 'Connect'), h('span.soft', null, 'Enter the 6 numbers on that screen. Only needed once.'), note);
     }
     function fill() {

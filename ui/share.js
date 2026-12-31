@@ -26,13 +26,14 @@ function sharePart(d) {
   }
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function build(show, ids) {
-    var s = cleaned(show, ids), media = {}, big = [], total = 0, parts = ['slides.css', 'web.css', 'data.js', 'host.js', 'credit.js', 'qr.js', 'slides.js', 'page.js', 'player.js', 'web.js'];
+    var s = cleaned(show, ids), media = {}, big = [], total = 0, parts = ['slides.css', 'web.css', 'data.js', 'credit.js', 'qr.js', 'slides.js', 'page.js', 'player.js', 'web.js'];
     return mediaOf(s).reduce(function (p, f) {
       return p.then(function () { return inside(f); }).then(function (t) { if (total + t.length > MOST) { big.push(f); return; } total += t.length; media[f] = t; }, function () { big.push(f); });
     }, Promise.resolve()).then(function () {
       var lost = []; s.slides = s.slides.filter(function (c) { var no = c.type === 'advert' && c.media && big.indexOf(c.media.file) >= 0; if (no) lost.push(c.name || c.title || 'A card'); return !no; });
-      return Promise.all(parts.map(function (f) { return fetch(f).then(function (r) { return r.text(); }); })).then(function (t) {
-        var css = (t[0].replace(/@font-face\{[^}]*\}/g, '') + t[1]), js = [t[2], 'var VIDEO = ' + VIDEO + ';', t[4], t[5], t[6], t[7], t[8]].join('\n');
+      return Promise.all(parts.map(function (f) { return fetch(f).then(function (r) { if (!r.ok) throw new Error('gone'); return r.text(); }); })).then(function (t) {
+        function all(end) { return t.filter(function (x, i) { return parts[i].slice(-end.length) === end; }).join('\n'); }
+        var css = all('.css').replace(/@font-face\{[^}]*\}/g, ''), js = 'var VIDEO = ' + VIDEO + ';\n' + all('.js').replace(/<\/script/g, '<\\/script');
         var data = JSON.stringify({ show: s, media: media }).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, ' ');
         return { lost: lost, big: big.length, count: s.slides.length, text: '<!DOCTYPE html>\n<html lang="">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>' + esc(show.name) + '</title>\n<style>' + css + '</style>\n</head>\n<body>\n<main id="pages"></main>\n<nav id="nav"><button id="back" aria-label="Back">‹</button><div id="dots"></div><button id="next" aria-label="Next">›</button></nav>\n<script>\nvar WEB = ' + data + ';\n' + js + '\n</script>\n</body>\n</html>\n' };
       });

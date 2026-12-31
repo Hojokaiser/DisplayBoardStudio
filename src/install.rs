@@ -1,16 +1,17 @@
 //! The Windows installer is this same program under the name "...setup....exe". It installs for the
 //! current user only, so Windows doesn't ask for an administrator. With /S it asks nothing, for companies with many PCs:
 //! it ends with 0, or with 1 if something went wrong. Removing with /S keeps the boards.
-use std::os::windows::{ffi::OsStrExt, process::CommandExt};
+use crate::win::{shortcut as make_shortcut, wide};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 use windows_sys::Win32::System::Registry::{RegDeleteTreeW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ};
-use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO};
+use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDRETRY, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_RETRYCANCEL, MB_YESNO};
 
 const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DisplayBoardStudio";
 const QUIET: u32 = 0x0800_0000; // no console window
 
-fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> { s.as_ref().encode_wide().chain([0]).collect() }
 fn say(text: &str, kind: u32) -> i32 { unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Display Board Studio").as_ptr(), kind) } }
 fn set(name: &str, value: &str) {
     let v = wide(value);
@@ -26,12 +27,18 @@ fn install(exe: &Path) -> Result<PathBuf, String> {
     let dir = folder().ok_or("Windows did not say where programs go.")?;
     let to = dir.join("DisplayBoardStudio.exe");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::copy(exe, &to).map_err(|e| format!("If Display Board Studio is open, close it and try again.\n\n{e}"))?;
+    // The version before runs on for some seconds after its window was closed, and Windows does not replace a running program.
+    let mut tries = 0;
+    while let Err(e) = std::fs::copy(exe, &to) {
+        tries += 1;
+        if tries < 24 { std::thread::sleep(Duration::from_millis(500)); continue; }
+        let text = format!("If Display Board Studio is open, close it and try again.\n\n{e}");
+        if quiet() || say(&text, MB_RETRYCANCEL | MB_ICONERROR) != IDRETRY { return Err(text); }
+        tries = 0;
+    }
     let link = shortcut().ok_or("Windows did not say where the Start menu is.")?;
-    // The paths travel as variables, so no character in them can be taken for a command.
-    let made = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command",
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LB_LINK);$s.TargetPath=$env:LB_EXE;$s.WorkingDirectory=$env:LB_DIR;$s.Save()"])
-        .env("LB_LINK", &link).env("LB_EXE", &to).env("LB_DIR", &dir).creation_flags(QUIET).status().is_ok_and(|s| s.success());
+    if let Some(d) = link.parent() { let _ = std::fs::create_dir_all(d); }
+    let made = make_shortcut(&link, &to);
     set("DisplayName", "Display Board Studio");
     set("DisplayVersion", include_str!("../VERSION").trim());
     set("Publisher", "Hojokaiser");
@@ -77,7 +84,7 @@ pub fn handled() -> bool {
     if say("Install Display Board Studio on this computer?\n\nIt is added to your Start menu. You can remove it again in Windows Settings, under Apps.", MB_YESNO | MB_ICONQUESTION) != IDYES { return true; }
     match install(&exe) {
         Ok(to) => { if say("Display Board Studio is installed. Open it now?", MB_YESNO | MB_ICONQUESTION) == IDYES { let _ = Command::new(to).spawn(); } }
-        Err(e) => { say(&e, MB_OK | MB_ICONERROR); }
+        Err(e) => { if !e.starts_with("If Display") { say(&e, MB_OK | MB_ICONERROR); } }
     }
     true
 }

@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(bare, no_main)]
 //! The starter of the PortableApps.com version: DisplayBoardStudioPortable.exe. It starts the program in App and keeps
 //! everything in Data, so that nothing stays behind on the PC. It waits, so that the menu knows when the drive is free.
+#[cfg(bare)]
+mod bare;
 use std::path::Path;
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {

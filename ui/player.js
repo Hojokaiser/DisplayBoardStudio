@@ -61,8 +61,10 @@ function flowRows(show) {
 function flowAll(show) { var out = []; (function add(l) { l.forEach(function (n) { out.push(n.s); (n.lanes || []).forEach(add); }); })(flowRows(show)); return out; }
 function flowOrder(show) { return flowAll(show).filter(function (s) { return !isChoice(s); }); }
 // The next card that may play, along the lines. After the last card it goes where its line leads, or back to card 1.
-function flowStep(show, from, may, at) {
-  var s = from, own = flowOwn(show), seen = {}; at = at || new Date();
+// If the lines only go round among cards that are off now, it starts again at card 1.
+function flowStep(show, from, may, at) { at = at || new Date(); return flowWalk(show, from, may, at) || (from ? flowWalk(show, null, may, at) : null); }
+function flowWalk(show, from, may, at) {
+  var s = from, own = flowOwn(show), seen = {};
   for (var k = 0; k <= show.slides.length * 2 + 2; k++) {
     s = s ? flowNext(show, s, at, own) : slideOf(show, show.first);
     if (!s) return null;
@@ -96,7 +98,7 @@ function flowFlat(show) {
 // ---- Every different round a board plays in the coming week, for files that can't choose a path by themselves.
 // The board without its "trouble" paths: a file watches nothing, and customers must not see them.
 function calmBoard(show) { return Object.assign({}, show, { slides: show.slides.map(function (s) { return isChoice(s) ? Object.assign({}, s, { paths: (s.paths || []).filter(function (p) { return !(p.when && p.when.bad); }) }) : s; }) }); }
-function roundIds(show, ok, at) { var out = [], s = null; while ((s = flowStep(show, s, function (x) { return ok(x) && isDue(x.when, at); }, at)) && out.indexOf(s) < 0) out.push(s); return out; }
+function roundIds(show, ok, at) { var out = [], s = null; while ((s = flowStep(show, s, function (x) { return ok(x) && isDue(x.when, at) && !nothingOn(x, at); }, at)) && out.indexOf(s) < 0) out.push(s); return out; }
 // ok(card): may it be in the file. Gives [{at: a moment in it, cards, name: the paths, text: '06:00 to 11:00, Mon to Fri'}], one for each different round.
 function roundsOf(show, ok, from) {
   show = calmBoard(show); var t0 = from || new Date(), marks = { 0: 1 }, days = [], found = {}, list = [], own = flowOwn(show), NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -156,7 +158,7 @@ var player = (function () {
 
   function playable(s) {
     if (s.hidden || isChoice(s) || isAway(s) || !isDue(s.when, view.at || new Date()) || !ruleOk(pathRules(show, s), view.at || new Date())) return false;
-    if (s.type === 'page' && s.els && s.els.length && !s.media && !s.els.some(function (e) { return !e.hidden && !isAway(e) && isDue(e.when, view.at || new Date()); })) return false; // nothing on it now
+    if (nothingOn(s, view.at || new Date(), isAway)) return false;
     return s.type !== 'advert' || !!(s.media || s.title || s.text);
   }
   function step() { return flowStep(show, at, playable, view.at || new Date()); }
@@ -166,11 +168,15 @@ var player = (function () {
     else {
       s = step();
       if (!s) return blank();
-      if (s === at && layer && !leaves(s) && !(layer.video && layer.video.ended)) return wait(seconds()); // the only card: leave it on
+      if (s === at && layer && !leaves(s) && !(layer.video && layer.video.ended)) { [].forEach.call(layer.querySelectorAll('video'), revive); return wait(seconds()); } // the only card: leave it on
+      if (s !== at) fails = 0;
       if (at && s !== at) { past.push(at.id); if (past.length > 50) past.shift(); }
     }
     at = s; put(s);
   }
+  // A video that broke off or stands still since the last look is loaded again. fails: how often in a row that happened to the card that is on.
+  var fails = 0;
+  function revive(v) { var was = v.was; v.was = v.currentTime; if (!v.error && was !== v.currentTime) return; v.was = -1; v.load(); var p = v.play(); if (p) p.catch(function () {}); }
   function seconds() { return Math.max(2, at.secs || 10); }
   function wait(s) { clearTimeout(timer); if (held) return; left = s * 1000; ends = Date.now() + left; if (!paused) timer = setTimeout(go, left, 1); }
   function swap(el) {
@@ -201,7 +207,8 @@ var player = (function () {
     }
     if (!v) { swap(el); return wait(seconds()); }
     el.video = v; v.muted = !s.sound;
-    var full = s.full !== false, failed = function () { if (layer === el) wait(1.5); };
+    var full = s.full !== false, failed = function () { if (layer === el) wait(Math.min(30, 1.5 * ++fails)); };
+    v.onplaying = function () { fails = 0; };
     v.onended = function () { if (layer !== el) return; if (full) { if (held || step() === at) { v.currentTime = 0; v.play(); } else go(1); } else { v.currentTime = 0; v.play(); } };
     v.onerror = failed;
     swap(el);
@@ -210,11 +217,9 @@ var player = (function () {
     if (p) p.catch(function () { v.muted = true; v.play().catch(failed); }); // no sound allowed yet: play without it
     if (!full) return wait(seconds());
     // Watchdog: a video that stops moving must not stop the loop.
-    var last = -1;
     el.watch = setInterval(function () {
       if (layer !== el) return clearInterval(el.watch);
-      if (!paused && !held && v.currentTime === last) { clearInterval(el.watch); go(1); }
-      last = v.currentTime;
+      if (!paused && !held && !v.error && v.currentTime === v.was) go(1); else v.was = v.currentTime;
     }, 12000);
   }
   // Music under the whole board, if someone wants it on the screen. It gets out of the way of videos with sound.
@@ -322,7 +327,7 @@ var player = (function () {
   }
   // New live data for the slide on screen: redraw it in place.
   function redraw(s) {
-    if (!stage || !layer) return;
+    if (!stage || !layer || !show.slides.some(function (c) { return c === s || (c.els || []).indexOf(s) >= 0; })) return; // late news for the board before this one
     var part = layer.classList.contains('page') && layer.querySelector('[data-id="' + s.id + '"] .e-in');
     if (part) { fillElement(part, s, eff, true, eff.shape !== 'wide'); return fitSlide(part); }
     if (layer.sid !== s.id || s.type === 'advert' || s.type === 'page') return;
@@ -331,7 +336,7 @@ var player = (function () {
     stage.replaceChild(el, layer); layer = el; fitSlide(el); el.style.transition = '';
   }
   // A new version of the show arrived while playing: carry on with that one.
-  function change(s) { show = s; watchOver(s); music(); past = []; at = null; paused = false; if (layer && layer.watch) clearInterval(layer.watch); eff = null; size(); drawBar(); go(1); }
+  function change(s) { show = s; watchOver(s); music(); past = []; at = null; paused = false; if (layer && layer.watch) clearInterval(layer.watch); eff = null; size(); clearTimeout(again); drawBar(); go(1); }
   window.androidBack = function () { if (stage) { stop(); return true; } return false; };
   return { start: start, stop: stop, redraw: redraw, swap: change, hold: hold, turn: function (t) { view.turn = t; size(); }, notices: function (l) { notices = l; drawNotice(); }, now: function () { return stage ? at : null; }, put: show1, on: function () { return !!stage; } };
 })();
