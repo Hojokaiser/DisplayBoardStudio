@@ -1,0 +1,16 @@
+{
+  "format": "bsfx 0.1",
+  "id": "org.lumasonus.blur",
+  "name": "Blur",
+  "group": "Blur",
+  "description": "A soft Gaussian blur, in linear light.",
+  "version": "1.0",
+  "license": "MIT",
+  "author": "Block Splicer",
+  "inputs": [{"name": "Source"}],
+  "margin": "radius",
+  "passes": ["blur_h", "blur_v"],
+  "params": [
+    {"id": "radius", "name": "Radius", "type": "double", "default": 8, "min": 0, "max": 200, "unit": "px"}
+  ]
+}

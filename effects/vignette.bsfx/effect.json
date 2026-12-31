@@ -1,0 +1,17 @@
+{
+  "format": "bsfx 0.1",
+  "id": "org.lumasonus.vignette",
+  "name": "Vignette",
+  "group": "Light",
+  "description": "Darkens the corners, as old lenses do.",
+  "version": "1.0",
+  "license": "MIT",
+  "author": "Block Splicer",
+  "inputs": [{"name": "Source"}],
+  "params": [
+    {"id": "amount", "name": "Amount", "type": "double", "default": 0.6, "min": 0, "max": 1},
+    {"id": "reach", "name": "Size", "type": "double", "default": 0.6, "min": 0, "max": 1.5},
+    {"id": "softness", "name": "Softness", "type": "double", "default": 0.5, "min": 0.01, "max": 1},
+    {"id": "centre", "name": "Centre", "type": "point2d", "default": [0.5, 0.5]}
+  ]
+}

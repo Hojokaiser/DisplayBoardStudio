@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hojokaiser.DisplayBoardStudio</id>
+  <name>Display Board Studio</name>
+  <summary>Illuminate your displays with menus, adverts and live data</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <url type="homepage">https://hojokaiser.github.io/DisplayBoardStudio/</url>
+  <url type="donation">https://paypal.me/hojokaiser</url>
+  <developer id="io.github.hojokaiser"><name>Hojokaiser</name></developer>
+  <description><p>Put cards in order, fill them in, and play them in a loop here or on a TV on the same Wi-Fi.</p></description>
+  <launchable type="desktop-id">io.github.hojokaiser.DisplayBoardStudio.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

@@ -1,0 +1,15 @@
+const d=require('../ui/data.js'),a=require('assert');
+let t=d.parseTable('Item,Price,Sold out\n"Fish, chips",R95,yes\nDrinks,,\nTea,20,no\n');let m=d.guessMap('menu',t.cols);let r=d.applyMap('menu',t,m);
+a.deepEqual(r.map(x=>[x.name,x.price,!!x.off,!!x.head]),[['Fish, chips','R95',true,false],['Drinks','',false,true],['Tea','20',false,false]]);
+t=d.parseTable('{"data":{"items":[{"user":{"name":"A"},"open":3,"limit":5}]}}');a.deepEqual(d.applyMap('workload',t,d.guessMap('workload',t.cols)),[{name:'A',value:'3',max:'5'}]);
+t=d.parseTable('{"sales":5,"x":{"y":2}}');a.deepEqual(d.applyMap('numbers',t,d.guessMap('numbers',t.cols)).map(x=>x.name+x.value),['sales5','x.y2']);
+a.throws(()=>d.parseTable('<!DOCTYPE html>'));
+let p=d.parsePaste('menu','Mains:\nBeef burger 95.00\nSteak 300g - R189\nPie\tnice\t40\nTea €2,50\nCoke 2 L 30');console.log(p);
+console.log(d.parsePaste('workload','Person 1 6/10\nAnn: 9 of 10\nBob 4'),d.parsePaste('servers','Website shop.com\n10.0.0.1'),d.parsePaste('numbers','Sales 128\nOn time 97%'));
+a.equal(d.toNum('R1,234.50'),1234.5);a.equal(d.toNum('1.234,50'),1234.5);a.equal(d.level(23,20,40),'warn');a.equal(d.level(89,95,90),'bad');a.equal(d.level(97,95,90),'ok');
+const D=(day,h,m)=>new Date(2026,11,20+day,h,m||0);
+a(d.isDue({from:'22:00',to:'02:00',days:[5]},D(6,1)));a(!d.isDue({from:'22:00',to:'02:00',days:[5]},D(5,1)));a(d.isDue({from:'08:00',to:'11:00',days:[]},D(1,8)));a(!d.isDue({from:'08:00',to:'11:00'},D(1,11)));
+a.equal(d.dataUrl('https://docs.google.com/spreadsheets/d/AbC/edit#gid=7'),'https://docs.google.com/spreadsheets/d/AbC/export?format=csv&gid=7');console.log('ok');
+const L=x=>{const r=d.parsePaste('menu',x)[0];return [r.name,r.price]};
+a.deepEqual(L('Coke 2 L 30'),['Coke 2 L','30']);a.deepEqual(L('Tea R 28.00'),['Tea','R 28.00']);a.deepEqual(L('Steak 300g'),['Steak 300g',undefined]);
+a.deepEqual(d.parsePaste('numbers','On time 97%')[0],{name:'On time',value:'97%',unit:''});console.log('ok 2');

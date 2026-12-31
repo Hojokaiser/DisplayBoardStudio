@@ -1,0 +1,16 @@
+{ "on": "2026-12-26", "list": [
+  {"id": "wa-status", "app": "WhatsApp", "name": "Status", "w": 1080, "h": 1920, "secs": 30},
+  {"id": "ig-post", "app": "Instagram", "name": "Post", "w": 1080, "h": 1350, "secs": 0},
+  {"id": "ig-tall", "app": "Instagram", "name": "Tall post", "w": 1080, "h": 1440, "secs": 0},
+  {"id": "ig-story", "app": "Instagram", "name": "Story and Reel", "w": 1080, "h": 1920, "secs": 60},
+  {"id": "fb-post", "app": "Facebook", "name": "Post", "w": 1080, "h": 1350, "secs": 0},
+  {"id": "fb-story", "app": "Facebook", "name": "Story and Reel", "w": 1080, "h": 1920, "secs": 60},
+  {"id": "tt-post", "app": "TikTok", "name": "Video or photo", "w": 1080, "h": 1920, "secs": 0},
+  {"id": "yt-short", "app": "YouTube", "name": "Short", "w": 1080, "h": 1920, "secs": 180},
+  {"id": "yt-video", "app": "YouTube", "name": "Video", "w": 1920, "h": 1080, "secs": 0},
+  {"id": "x-post", "app": "X", "name": "Post", "w": 1920, "h": 1080, "secs": 140},
+  {"id": "li-post", "app": "LinkedIn", "name": "Post", "w": 1080, "h": 1350, "secs": 900},
+  {"id": "th-post", "app": "Threads", "name": "Post", "w": 1080, "h": 1350, "secs": 0},
+  {"id": "pi-pin", "app": "Pinterest", "name": "Pin", "w": 1000, "h": 1500, "secs": 0},
+  {"id": "gb-photo", "app": "Google Business", "name": "Photo", "w": 1080, "h": 1080, "secs": 30}
+] }

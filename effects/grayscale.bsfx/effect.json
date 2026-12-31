@@ -1,0 +1,14 @@
+{
+  "format": "bsfx 0.1",
+  "id": "org.lumasonus.grayscale",
+  "name": "Black & White",
+  "group": "Colour",
+  "description": "Removes the colour; brightness as the eye sees it (Rec. 709).",
+  "version": "1.0",
+  "license": "MIT",
+  "author": "Block Splicer",
+  "inputs": [{"name": "Source"}],
+  "params": [
+    {"id": "amount", "name": "Amount", "type": "double", "default": 1, "min": 0, "max": 1}
+  ]
+}

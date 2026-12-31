@@ -1,0 +1,14 @@
+{
+  "format": "bsfx 0.1",
+  "id": "org.lumasonus.invert",
+  "name": "Invert Colours",
+  "group": "Colour",
+  "description": "A negative of the picture, as film negatives look.",
+  "version": "1.0",
+  "license": "MIT",
+  "author": "Block Splicer",
+  "inputs": [{"name": "Source"}],
+  "params": [
+    {"id": "amount", "name": "Amount", "type": "double", "default": 1, "min": 0, "max": 1}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "format": "bsfx 0.1",
+  "id": "org.lumasonus.glow",
+  "name": "Glow",
+  "group": "Light",
+  "description": "Bright parts spill soft light around them.",
+  "version": "1.0",
+  "license": "MIT",
+  "author": "Block Splicer",
+  "inputs": [{"name": "Source"}],
+  "margin": "radius",
+  "passes": ["bright", "blur_h", "blur_v", "add"],
+  "params": [
+    {"id": "threshold", "name": "Threshold", "type": "double", "default": 0.6, "min": 0, "max": 1},
+    {"id": "radius", "name": "Radius", "type": "double", "default": 20, "min": 1, "max": 100, "unit": "px"},
+    {"id": "strength", "name": "Strength", "type": "double", "default": 1, "min": 0, "max": 4},
+    {"id": "tint", "name": "Tint", "type": "rgba", "default": [1, 1, 1, 1]}
+  ]
+}

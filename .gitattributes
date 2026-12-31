@@ -1,0 +1,3 @@
+# The seal covers every byte: never change line endings.
+ui/credit.js -text
+ui/credit.key -text

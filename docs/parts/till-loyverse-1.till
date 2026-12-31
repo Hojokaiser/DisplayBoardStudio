@@ -1,0 +1,12 @@
+VFLOWTILL
+cdd4c3e732842ef63ae279f91621806c2ac2226cb501228e4b4c0008545edd6780fefae65fd7ec723758934f50df43dfc94de21fb1414385d1c2819ed23b1b0d
+{
+  "id": "loyverse", "api": 1, "version": 1, "name": "Loyverse",
+  "host": "https://api.loyverse.com", "paths": "/v1.0/", "auth": "Bearer {key}", "secs": 60,
+  "help": ["In the Loyverse Back Office, open Settings, then Access tokens, and make a token for this app.", "It can open your whole Loyverse account, so keep it to yourself."],
+  "fields": [{ "id": "key", "name": "Access token", "secret": true }],
+  "items": { "path": "/v1.0/items?limit=250", "list": "items", "cursor": "cursor" },
+  "each": "variants",
+  "item": { "id": "variant_id", "name": ["item_name", "option1_value", "option2_value", "option3_value"], "price": ["default_price", "stores.0.price"], "catId": "category_id", "gone": "deleted_at" },
+  "cats": { "path": "/v1.0/categories?limit=250", "list": "categories", "cursor": "cursor", "id": "id", "name": "name" }
+}

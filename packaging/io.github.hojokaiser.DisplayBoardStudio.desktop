@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Display Board Studio
+Comment=Illuminate your displays with menus, adverts and live data
+Exec=display-board-studio
+Icon=io.github.hojokaiser.DisplayBoardStudio
+Categories=Office;Presentation;
+StartupWMClass=display-board-studio

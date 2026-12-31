@@ -1,0 +1,81 @@
+VFLOWTILL
+6592f748f0abc75c5db6c04f9e82e78d17b3fd1a0a3359d2cd449312e8986ce05cde31b206f7a1469f77da7411ad3c028c4c1d4fec386b6ba67916b4436060f8
+{
+  "id": "zoho-books",
+  "api": 1,
+  "version": 1,
+  "name": "Zoho Books",
+  "host": "https://www.zohoapis.com",
+  "paths": "/books/v3/",
+  "auth": "Zoho-oauthtoken {key}",
+  "signin": "us=https://accounts.zoho.com/oauth/v2/token eu=https://accounts.zoho.eu/oauth/v2/token uk=https://accounts.zoho.uk/oauth/v2/token in=https://accounts.zoho.in/oauth/v2/token au=https://accounts.zoho.com.au/oauth/v2/token ae=https://accounts.zoho.ae/oauth/v2/token sa=https://accounts.zoho.sa/oauth/v2/token sg=https://accounts.zoho.sg/oauth/v2/token jp=https://accounts.zoho.jp/oauth/v2/token ca=https://accounts.zohocloud.ca/oauth/v2/token",
+  "hostfrom": "api_domain",
+  "hosttype": "https://www.zohoapis.",
+  "secs": 300,
+  "link": "https://api-console.zoho.com/",
+  "copy": "ZohoBooks.settings.READ",
+  "help": [
+    "Open the page below and create a Self Client.",
+    "Copy the Client ID and the Client Secret into the fields here.",
+    "Under Generate Code, use the scope below and choose 10 minutes.",
+    "Paste the code here and press Connect straight away. This allows reading only."
+  ],
+  "fields": [
+    {
+      "id": "region",
+      "name": "Address where you sign in",
+      "choose": {
+        "us": "zoho.com",
+        "eu": "zoho.eu",
+        "uk": "zoho.uk",
+        "in": "zoho.in",
+        "au": "zoho.com.au",
+        "ae": "zoho.ae",
+        "sa": "zoho.sa",
+        "sg": "zoho.sg",
+        "jp": "zoho.jp",
+        "ca": "zohocloud.ca"
+      }
+    },
+    {
+      "id": "client",
+      "name": "Client ID"
+    },
+    {
+      "id": "secret",
+      "name": "Client Secret",
+      "secret": true
+    },
+    {
+      "id": "code",
+      "name": "Code",
+      "secret": true
+    }
+  ],
+  "first": {
+    "path": "/books/v3/organizations",
+    "list": "organizations",
+    "want": "is_default_org",
+    "take": "organization_id",
+    "as": "org"
+  },
+  "items": {
+    "path": "/books/v3/items?organization_id={org}&per_page=200",
+    "list": "items",
+    "page": "page",
+    "more": "page_context.has_more_page"
+  },
+  "item": {
+    "id": "item_id",
+    "name": [
+      "name"
+    ],
+    "price": [
+      "rate"
+    ],
+    "cat": "category_name",
+    "off": {
+      "status": "inactive"
+    }
+  }
+}
