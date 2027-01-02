@@ -50,6 +50,12 @@ Still to do: Raspberry Pi build (needs Rust's ARM library), a test on a real Win
 - **Steady**: `tests/steady.py <program>` (memory, threads, open files, and ending after its window) and `tests/steady.js` (memory of the pages).
 - **Change many** (`ui/many.js`): prices and times by tag. Tags come from the heading above a row, plus `o.tags`. `kindOf`, `shiftPrice` and `shiftTime` are in `data.js`, tested by `tests/values.test.js`.
 
+## PowerPoint and Morph
+
+Boards > "Open a file or PowerPoint" opens a `.pptx`, `.ppsx` or `.pptm`. Each slide becomes a page card: words, pictures, shapes, tables, charts and movements stay editable, and the slides play in their order without clicks. A window says what could not come along. Code: `ui/pptx.js`; tests: `node tests/pptx.window.js [folder]` with a file made by `tests/slides.js`.
+
+"Morph" (a page card > How it comes) moves what is on both pages from its old place, size and angle to the new one: `ui/morph.js`. It needs no graphics card and is also in the exported video. `effects/morph.bsfx` does the same between any two pictures as a BSFX 0.2 transition, for programs that play those; the app itself doesn't need it. Test: `CARD=1 node tests/morph.window.js [folder]`.
+
 ## Screens, notices, roles
 - **Screens** (button "Send to screen"): every connected screen with its state, sending to one or all, adding one by IP address (port 47811).
 - **Internet updates**: Screens > More. The screen reads a `.displayboard` file at a link once a minute and plays it when it changes (every 15 minutes if the site sends neither ETag nor Last-Modified).

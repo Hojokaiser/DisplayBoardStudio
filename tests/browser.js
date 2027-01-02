@@ -12,8 +12,9 @@ exports.start=async function(profile){
     // S.core: the address of a real program (http://127.0.0.1:port/secret/), which answers api/bsfx itself
     if(S.core&&(p==='api/bsfx'||p.startsWith('api/bsfx/'))){const c=new URL(S.core);return fetch(S.core+u,{method:q.method,body:q.method==='POST'?b:undefined,headers:{Host:c.host}}).then(async x=>{r.statusCode=x.status;r.end(Buffer.from(await x.arrayBuffer()))},()=>{r.statusCode=502;r.end('connect')})}
     if(p==='api/load')return r.end(S.saved);if(p==='api/save'){S.saved=b.toString();S.saves++;return r.end()}
+    if(p==='api/media'&&S.keep){const n=String(S.keep.n=(S.keep.n||0)+1).padStart(16,'0')+'.'+(q.url.split('?')[1]||'png');S.keep[n]=b;return r.end(n)}
     if(p==='api/media')return setTimeout(()=>r.end('00000000000000aa.png'),S.mediaDelay);
-    if(p.startsWith('media/')){const x=S.pic&&S.pic(p.slice(6));r.setHeader('Content-Type',x&&x[0]===255?'image/jpeg':'image/png');return r.end(x||PNG)}
+    if(p.startsWith('media/')){const x=S.keep?S.keep[p.slice(6)]:S.pic&&S.pic(p.slice(6));r.setHeader('Content-Type',x&&x[0]===255?'image/jpeg':'image/png');return r.end(x||PNG)}
     if(p==='api/grab'){r.setHeader('X-Status','200');S.grabbed=(S.grabbed||[]).concat(b.toString());return r.end('part')}
     if(p==='api/fetch'){r.setHeader('X-Status','200');return r.end(S.fetch?S.fetch(b.toString()):'1')}
     if(p==='api/till'){r.setHeader('X-Status','200');return r.end(S.till(b.toString().split('\n')))}if(p==='api/send'){S.sent=(S.sent||[]).concat(b.toString());return r.end(S.answer||'ok')}

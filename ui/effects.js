@@ -95,7 +95,7 @@ var effects = (function () {
     function shader(code) { return D.createShaderModule({ code: code }); }
     if (!g.made.turn) { g.made.turn = [IN, OUT].map(function (c) { return D.createComputePipeline({ layout: 'auto', compute: { module: shader(c), entryPoint: 'main' } }); }); }
     var C = 4, tex = { sampleType: 'float' }, group = g.made.group = g.made.group || D.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, texture: tex }, { binding: 1, visibility: C, storageTexture: { format: 'rgba16float' } }, { binding: 2, visibility: C, sampler: {} }, { binding: 3, visibility: C, buffer: {} }, { binding: 4, visibility: C, texture: tex }, { binding: 5, visibility: C, texture: tex }] });
-    var m = shader(PRE + (look.params || []).map(function (p) { return p.id + ': ' + (T[p.type] || 'f32') + ','; }).join(' ') + BIND + look.code), layout = D.createPipelineLayout({ bindGroupLayouts: [group] });
+    var mix = look.kind === 'transition', m = shader(PRE + (mix ? ' progress: f32,' : '') + (look.params || []).map(function (p) { return p.id + ': ' + (T[p.type] || 'f32') + ','; }).join(' ') + (mix ? BIND.replace('var mask', 'var next') : BIND) + look.code), layout = D.createPipelineLayout({ bindGroupLayouts: [group] });
     return g.made[look.id] = (look.passes || ['main']).map(function (p) { return D.createComputePipeline({ layout: layout, compute: { module: m, entryPoint: p } }); });
   }
   function tilesOf(g, w, h) {
@@ -107,7 +107,7 @@ var effects = (function () {
     D.queue.writeTexture({ texture: t.mask }, new Uint8Array([255, 255, 255, 255]), {}, [1, 1]); return g.tiles = t;
   }
   function settings(look, P, w, h, t) {
-    var f = [t.W, t.H, t.x, t.y, w, h, 0, 0];
+    var f = [t.W, t.H, t.x, t.y, w, h, 0, 0].concat(look.kind === 'transition' ? t.progress : []);
     (look.params || []).forEach(function (p) { var v = P[p.id], n = Array.isArray(v) ? v : [+v]; while (f.length % n.length) f.push(0); f.push.apply(f, n); });
     while (f.length % 4) f.push(0); return new Float32Array(f);
   }
@@ -234,6 +234,6 @@ var effects = (function () {
     };
     img.src = 'media/' + (was ? was.from : m.file);
   }
-  return { open: open, component: component, get: get, run: run, start: start, sized: sized, openCard: openCard, closeCard: closeCard, own: CPU };
+  return { pipe: pipe, settings: settings, open: open, component: component, get: get, run: run, start: start, sized: sized, openCard: openCard, closeCard: closeCard, own: CPU };
 })();
 if (typeof module !== 'undefined') module.exports = effects;

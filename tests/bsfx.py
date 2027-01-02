@@ -2,7 +2,7 @@
 """BSFX effects from the downloadable component, run by the program: without it, a wrong file, the right one, and
 Posterize and Sepia on a test picture, pixel by pixel. Silent; needs a graphics card for the last part.
 tests/bsfx.py <program> [the component's .tar.gz, default: the one Luma & Sonus Studio's bsfx/pack.sh made]"""
-import http.client, json, os, re, shutil, subprocess, sys, tempfile
+import place, http.client, json, os, re, shutil, subprocess, sys, tempfile
 top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 archive = sys.argv[2] if len(sys.argv) > 2 else os.path.join(top, '../VideoBlockSplicer/bsfx/build/bsfx-0.1-linux-x86_64.tar.gz')
 d = tempfile.mkdtemp(prefix='dbs-bsfx-'); bad = []

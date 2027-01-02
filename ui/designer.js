@@ -504,7 +504,7 @@
           pickShow(state.current); showsDialog(); toast('Deleted. Press Undo to get it back.');
         } }, 'Delete'));
     }), h('div.buttons', null, h('button.primary', { onclick: templates.open }, 'Make a new board'),
-      h('button', { onclick: function () { openFile(close); } }, 'Open a file'),
+      h('button', { onclick: function () { openFile(close); } }, 'Open a file or PowerPoint'),
       h('button', { onclick: exportBoard }, 'Save this board as a file')), h('label.check', null, h('input', { type: 'checkbox', checked: !!state.autoplay, onchange: function () { var v = this.checked; change(function () { state.autoplay = v; }); } }), 'Play this board by itself when Display Board Studio opens'),
       h('div.buttons', null, h('button', { onclick: brandDialog }, 'Your brand'), h('button', { onclick: pinDialog }, 'Roles and PINs'), h('button', { onclick: share.dialog }, 'Phone version'), h('button', { onclick: watch.open }, 'Watch quietly'), h('button', { onclick: free.licences }, 'Licences'), h('button', { onclick: about.open }, 'About'), $upd),
       h('p.soft', null, 'Is this device going to hang on the wall? ', h('button.quiet', { onclick: function () { host.mode('screen'); } }, 'Use it as the screen'))));
@@ -668,10 +668,20 @@
     return name;
   }
   function openFile(done) {
-    host.importShow(function () { toast('Opening…'); }).then(function (s) {
-      if (!s) return; if (!Array.isArray(s.slides)) throw new Error('That isn’t a Display Board Studio file.');
+    host.importShow(function () { toast('Opening…'); }, true).then(function (s) {
+      if (!s) return; if (s.slideshow) return fromSlides(s.slideshow); if (!Array.isArray(s.slides)) throw new Error('That isn’t a Display Board Studio file.');
       meet(s); s.id = uid(); s.name = String(s.name || 'My board'); change(function () { state.shows.push(s); state.current = s.id; }); done(); pickShow(s.id);
     }).catch(function (e) { toast(e.message, true); });
+  }
+  // A PowerPoint file becomes a board of its own; what could not come along is said in one window.
+  function fromSlides(f) {
+    if (typeof DecompressionStream === 'undefined') return toast('This device is too old to open PowerPoint files. Use a newer Chrome or Edge.', true);
+    return lazy(['pptx.js']).then(function () {
+      return pptx.open(f, { uid: uid, newShow: newShow, name: f.name.replace(/\.[^.]+$/, '') || 'Slides', tell: function (n, of) { toast('Opening slide ' + n + ' of ' + of + '…'); } });
+    }).then(function (r) {
+      if (dialog.close) dialog.close(); startBoard(r.show); var n = r.show.slides.length; toast(n + (n === 1 ? ' slide' : ' slides') + ' opened');
+      if (r.notes.length) dialog('From PowerPoint', h('div', null, h('p', null, 'The slides are cards now. They play by themselves, without clicks. Please look at these:'), h('ul.ppnotes', null, r.notes.map(function (x) { return h('li', null, x[0] + '.', x[1].length ? h('span.soft', null, ' Slide ' + x[1].join(', ')) : null); })), h('p.soft', null, 'Check the seconds of each card, and the fonts: the app uses its own.')));
+    }, function (e) { toast(window.pptx ? pptx.why(e) : 'The PowerPoint part could not be loaded.', true); });
   }
   // Small drawings for the first page. "Edit" shows the user's own board as soon as there is one.
   var ART = {
@@ -697,7 +707,7 @@
     }));
     page = h('div.home.viewer', null, h('div.v-page.first', null, h('div.brand', null, h('img', { src: 'icon.svg', alt: '' }), h('span.names', null, 'Display Board Studio', h('small', null, 'Illuminate your displays with menus, adverts and live data'))),
       editing ? [h('h1', null, 'Which board do you want to edit?'), saved.length ? boards : h('p', null, 'There are no saved boards on this device yet.'),
-        h('div.v-actions', null, h('button', { onclick: function () { home(false); } }, 'Back'), h('button', { onclick: function () { openFile(close); } }, 'Open a board from a file')), h('p.cline', null, coffeeLink())]
+        h('div.v-actions', null, h('button', { onclick: function () { home(false); } }, 'Back'), h('button', { onclick: function () { openFile(close); } }, 'Open a board or PowerPoint file')), h('p.cline', null, coffeeLink())]
       : [h('h1', null, 'What would you like to do?'), h('div.choices', null,
         choice('make', 'Make a board', 'Pick a ready-made menu, advert or info board and change the words.', templates.open),
         choice('edit', 'Edit a board', saved.length ? 'Change prices, adverts or the order on a board you already made.' : 'Open a board you made before.', function () { home(true); }),
@@ -914,7 +924,12 @@
     var w = s.when, whole = s.type === 'advert' && s.media && VIDEO.test(s.media.file) && s.full !== false;
     return h('div.timing', null, h('h3', null, 'When it shows'), !whole && h('label.secs', null, 'Show for', h('input', { type: 'number', min: 2, max: 3600, value: s.secs || 10, oninput: function () { var v = Math.max(2, Math.min(3600, +this.value || 10)); change(function () { s.secs = v; }, 'secs' + s.id); fresh(); } }), 'seconds'),
       h('div.seg.whens', null, schedule.choices(s, function () { again(); drawFlow(); })),
-      w && days(w), tick('Switch this card off for now', !!s.hidden, function (v) { s.hidden = v; }));
+      w && days(w), comes(s), tick('Switch this card off for now', !!s.hidden, function (v) { s.hidden = v; }));
+  }
+  // How this card takes the place of the one before
+  function comes(s) {
+    return h('div', null, labelled('How it comes', h('select', { onchange: function () { var v = this.value; change(function () { if (v) s.come = v; else delete s.come; }); again(); } }, [['', 'Fades in'], ['cut', 'At once'], s.type === 'page' && ['morph', 'Morph: things move to their new place']].filter(Boolean).map(function (x) { return h('option', { value: x[0], selected: x[0] === (s.come || '') }, x[1]); }))),
+      s.come === 'morph' && [h('label.secs', null, 'Takes', h('input', { type: 'number', min: .3, max: 10, step: .1, value: comeSecs(s), onchange: function () { var v = Math.max(.3, Math.min(10, +this.value || 1.2)); change(function () { s.comeSecs = v; }); again(); } }), 'seconds'), h('p.soft', null, 'Copy the page before this one, then move, turn or resize things on the copy. What is on both pages moves there.')]);
   }
   function days(w) {
     return h('div.when', null, schedule.dates(w, function () { again(); drawFlow(); }), !(w.dates && w.from === w.to) && h('div.secs', null, 'From', time(w, 'from'), 'to', time(w, 'to')), h('div.days', null, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (d, i) {

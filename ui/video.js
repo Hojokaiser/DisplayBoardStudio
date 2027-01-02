@@ -9,7 +9,7 @@ function videoPart(d) {
   function css() {
     if (!styles) styles = fetch('slides.css').then(function (r) { return r.text(); }).then(function (t) {
       return ['Inter-Regular.woff2', 'Inter-SemiBold.woff2', 'Inter-ExtraBold.woff2'].reduce(function (p, f) { return p.then(function (t) { return dataUrl1(f).then(function (u) { return t.replace(f, u); }); }); }, Promise.resolve(t));
-    }).then(function (t) { return t + '*{animation:none!important;transition:none!important}.p-stage{position:relative;overflow:visible}'; });
+    }).then(function (t) { return t + '*{animation:none!important;transition:none!important}.e-turn{transform:none!important}.p-stage{position:relative;overflow:visible}'; });
     return styles;
   }
   // Only the fonts that this slide uses go into its picture.
@@ -47,11 +47,11 @@ function videoPart(d) {
         return p.then(function () {
           var all = { rect: [0, 0, W, H] };
           if (!k.classList.contains('el')) {
-            if (k.tagName === 'VIDEO' || k.tagName === 'CANVAS') { out.push({ video: k, chain: k.tagName === 'CANVAS' ? [k] : [], rect: [0, 0, W, H], clip: null }); return; }
-            return shot(only(n), { chain: k.classList.contains('a-media') ? [k] : [], rect: all.rect });
+            if (k.tagName === 'VIDEO' || k.tagName === 'CANVAS') { out.push({ video: k, chain: k.tagName === 'CANVAS' ? [k] : [], rect: [0, 0, W, H], clip: null, pic1: k.classList.contains('a-media') }); return; }
+            return shot(only(n), { chain: k.classList.contains('a-media') ? [k] : [], rect: all.rect, pic1: k.classList.contains('a-media') });
           }
           if (/\be-(clock|countdown)\b/.test(k.className)) return; // a video cannot know the time
-          var rect = [k.offsetLeft, k.offsetTop, k.offsetWidth, k.offsetHeight], chain = [], b = k.firstChild;
+          var rect = [k.offsetLeft, k.offsetTop, k.offsetWidth, k.offsetHeight], chain = [k], b = k.firstChild;
           while (b) { chain.push(b); if (b.classList.contains('e-in')) break; b = b.firstChild; }
           var c = b.firstChild, clip = { rect: rect, circle: k.classList.contains('circle'), round: k.classList.contains('round') ? 36 : 0 };
           var video = c && /^(VIDEO|CANVAS)$/.test(c.tagName), ticker = c && c.classList.contains('e-ticker'), zoom = b.classList.contains('an-zoom');
@@ -179,34 +179,42 @@ function videoPart(d) {
     stage.style.cssText = 'position:fixed;left:-30000px;top:0;width:' + f.w + 'px;height:' + f.h + 'px;transform:none;pointer-events:none'; document.body.appendChild(stage);
     c.width = oW; c.height = oH;
     parts.forEach(function (p) { p.forEach(function (b) { all += Math.round(b.secs * RATE); }); });
-    function open(b) { // puts a card on the hidden stage and takes it apart
-      stage.textContent = ''; var el = bareSlide(b.c.s, eff, true); stage.appendChild(el); fitSlide(el);
+    // prev: the card before, when this one grows out of it: its page stays on the stage until then
+    function open(b, prev) { // puts a card on the hidden stage and takes it apart
+      if (!prev) stage.textContent = ''; var el = bareSlide(b.c.s, eff, true); stage.appendChild(el); fitSlide(el);
       var vids = [].slice.call(el.querySelectorAll('video')); vids.forEach(function (v) { v.muted = true; v.pause(); if (b.c.s.full === false) v.loop = true; });
       var turns = []; return Promise.all(vids.map(loaded)).then(function () { return reels(el); }).then(function (r) { turns = r; return layersOf(el, f.w, f.h); }).then(function (l) {
         var moves = el.getAnimations ? el.getAnimations({ subtree: true }) : []; moves.forEach(function (a) { a.pause(); });
-        return { layers: l, moves: moves, videos: vids, reels: turns, still: !moves.length && !vids.length && !turns.length };
+        var own = function (s) { return eff.other ? otherShape(s.els || [], eff.shape !== 'wide') : s.els || []; }, secs = comeSecs(b.c.s), m = prev ? morphInto(prev.el, el, own(prev.s), own(b.c.s), secs) : null;
+        if (m) {
+          moves = moves.concat(stage.getAnimations({ subtree: true }).filter(function (a) { return moves.indexOf(a) < 0 && prev.moves.indexOf(a) < 0; })); moves.forEach(function (a) { a.pause(); });
+          l.forEach(function (x, i) { if (!i) x.chain = [m.back]; else if (x.pic1) x.chain = x.chain.concat(m.back); });
+          var under = l.filter(function (x, i) { return !i || x.pic1; }), first = prev.layers.filter(function (x, i) { return !i || x.pic1; });
+          l.together = first.concat(under, prev.layers.filter(function (x) { return first.indexOf(x) < 0; }), l.filter(function (x) { return under.indexOf(x) < 0; }));
+        } else if (prev) { while (stage.firstChild !== el) stage.removeChild(stage.firstChild); }
+        return { layers: l, moves: moves, videos: vids, reels: turns, still: !moves.length && !vids.length && !turns.length, el: el, s: b.c.s, morph: m ? secs : 0, end: function () { if (m) { l.forEach(function (x) { x.chain = x.chain.filter(function (n) { return n !== m.back; }); }); m.end(); m = null; while (stage.firstChild !== el) stage.removeChild(stage.firstChild); } } };
       });
     }
     function onePart(p, n) {
-      var secs = 0, frames = [], conf, colour, bad, enc, at = 0, last = null; p.forEach(function (b) { secs += b.secs; });
+      var secs = 0, frames = [], conf, colour, bad, enc, at = 0, last = null, prev = null; p.forEach(function (b) { secs += b.secs; });
       return picker(oW, oH, o.bits).then(function (cfg) {
         if (!cfg) throw new Error('codec');
         enc = new VideoEncoder({ error: function (e) { bad = e; }, output: function (x, meta) { var b = new Uint8Array(x.byteLength); x.copyTo(b); frames.push({ data: b, key: x.type === 'key' }); var dc = meta && meta.decoderConfig; if (dc && dc.description && !conf) { conf = bytes(dc.description); colour = dc.colorSpace; } } });
         enc.configure(cfg);
         return p.reduce(function (q, b, bi) {
-          return q.then(function () { if (job.stop) throw new Error('stop'); return open(b); }).then(function (card) {
-            var N = Math.round(b.secs * RATE), i = 0;
+          return q.then(function () { if (job.stop) throw new Error('stop'); return open(b, prev && b.c.s.come === 'morph' && b.c.s.type === 'page' && prev.s.type === 'page' && prev.s !== b.c.s && b.from === 0 && !(show.bill && show.bill.cut) ? prev : null); }).then(function (card) {
+            var N = Math.round(b.secs * RATE), i = 0; prev = null;
             function next() {
               if (job.stop) throw new Error('stop'); if (bad) throw bad;
-              if (i >= N) { last = document.createElement('canvas'); last.width = oW; last.height = oH; last.getContext('2d').drawImage(c, 0, 0); card.reels.forEach(function (r) { r.close(); }); return; }
-              var t = b.from + i / RATE, blend = bi && last && i < RATE / 2 && !(show.bill && show.bill.cut);
+              if (i >= N) { last = document.createElement('canvas'); last.width = oW; last.height = oH; last.getContext('2d').drawImage(c, 0, 0); card.reels.forEach(function (r) { r.close(); }); card.end(); prev = card; return; }
+              var t = b.from + i / RATE, blend = bi && last && i < RATE / 2 && b.c.s.come !== 'cut' && !card.morph && !(show.bill && show.bill.cut); if (card.morph && t >= card.morph) { card.end(); card.morph = 0; }
               return Promise.all(card.videos.map(function (v) { return seek(v, t + .25 / RATE); }).concat(card.reels.map(function (r) { return r.to(t + .25 / RATE); }))).then(function () { // not right on the border between two pictures
                 if (!card.still || i === 0 || blend || i === Math.ceil(RATE / 2)) {
                   card.moves.forEach(function (a) { a.currentTime = t * 1000; });
                   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = '#000'; g.fillRect(0, 0, oW, oH);
                   if (o.turn) { g.translate(oW / 2, oH / 2); g.rotate(o.turn * Math.PI / 180); g.translate(-W / 2, -H / 2); }
                   g.translate((W - f.w * k) / 2, (H - f.h * k) / 2); g.scale(k, k);
-                  g.save(); g.beginPath(); g.rect(0, 0, f.w, f.h); g.clip(); draw(g, card.layers); g.restore();
+                  g.save(); g.beginPath(); g.rect(0, 0, f.w, f.h); g.clip(); draw(g, card.morph ? card.layers.together : card.layers); g.restore();
                   madeWith(g, f.w, f.h, k); if (o.mark && parts.length > 1) mark(n + 1 + '/' + parts.length, f);
                   if (blend) { g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1 - (i + 1) / (RATE / 2); g.drawImage(last, 0, 0); g.globalAlpha = 1; }
                 }

@@ -37,7 +37,7 @@ function propsPart(d) {
   function place(e) {
     var W = baseOf(d.show())[0], H = baseOf(d.show())[1];
     function n(k, t, all) { return f(t, h('input', { type: 'number', value: Math.round(e[k] / 100 * all), step: 10, onchange: function () { var v = +this.value / all * 100; if (isNaN(v)) return; d.change(function () { e[k] = Math.round((k === 'w' || k === 'h' ? Math.max(2, Math.min(100, v)) : Math.max(-20, Math.min(98, v))) * 1000) / 1000; }); d.again(); } })); }
-    return h('div.four', null, n('x', 'Left', W), n('y', 'Top', H), n('w', 'Width', W), n('h', 'Height', H));
+    return h('div.four', null, n('x', 'Left', W), n('y', 'Top', H), n('w', 'Width', W), n('h', 'Height', H), f('Turned, °', h('input', { type: 'number', value: e.turned || 0, step: 5, min: -360, max: 360, onchange: function () { var v = Math.max(-360, Math.min(360, Math.round(+this.value || 0))); d.change(function () { if (v) e.turned = v; else delete e.turned; }); d.again(); } })));
   }
 
   // ---- The timeline: one line per element, with the seconds it is there

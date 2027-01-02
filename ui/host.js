@@ -133,10 +133,10 @@ var host = (function () {
         var a = document.createElement('a'); a.href = 'api/webfile/' + encodeURIComponent(name); a.download = name; document.body.appendChild(a); a.click(); a.remove(); return 'ok';
       });
     },
-    importShow: function (busy) {
+    importShow: function (busy, slides) { // slides: PowerPoint too; gives {slideshow: the file}
       function read(t) { if (!t) throw new Error('That isn’t a Display Board Studio file, or there isn’t enough free space.'); return JSON.parse(t); }
-      return choose('.displayboard,.flowboard', false).then(function (l) {
-        if (!l.length) return null;
+      return choose('.displayboard,.flowboard' + (slides ? ',.pptx,.ppsx,.pptm,.potx,.ppt' : ''), false).then(function (l) {
+        if (!l.length) return null; if (slides && /\.(ppt|pps|pot)[xm]?$/i.test(l[0].name)) return { slideshow: l[0] };
         busy();
         return post('import', l[0]).then(function (r) { return r.text(); }, function () { return ''; }).then(read);
       });

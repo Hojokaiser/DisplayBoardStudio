@@ -14,8 +14,8 @@ var STILL = { dx: 0, dy: 0, turn: 0, size: 100, see: 100 };
 function stepSecs(e) { return (e.steps || []).reduce(function (n, s) { return n + Math.max(.1, +s.secs || 1); }, 0); }
 function stepFrames(e, px) {
   var all = stepSecs(e), t = 0;
-  function at(p, s) { s = Object.assign({}, STILL, s); return Math.round(p * 1e4) / 100 + '%{transform:translate(' + Math.round(s.dx * px[0]) / 100 + 'px,' + Math.round(s.dy * px[1]) / 100 + 'px) rotate(' + s.turn + 'deg) scale(' + s.size / 100 + ');opacity:' + s.see / 100 + ';animation-timing-function:ease-in-out}'; }
-  return at(0, e.begin) + e.steps.map(function (s) { t += Math.max(.1, +s.secs || 1); return at(Math.min(1, t / all), s); }).join('');
+  function at(p, s, next) { s = Object.assign({}, STILL, s); return Math.round(p * 1e4) / 100 + '%{transform:translate(' + Math.round(s.dx * px[0]) / 100 + 'px,' + Math.round(s.dy * px[1]) / 100 + 'px) rotate(' + s.turn + 'deg) scale(' + s.size / 100 + ');opacity:' + s.see / 100 + ';animation-timing-function:' + (next && next.even ? 'linear' : 'ease-in-out') + '}'; }
+  return at(0, e.begin, e.steps[0]) + e.steps.map(function (s, i) { t += Math.max(.1, +s.secs || 1); return at(Math.min(1, t / all), s, e.steps[i + 1]); }).join('');
 }
 // The style sheet gets each chain of steps once.
 var chains = {}, chainNo = 0, chainBox;
@@ -79,6 +79,7 @@ function drawElement(e, show, playing, secs) {
       if (k === 'travel') { top.style.setProperty('--dx', m.dx + 'px'); top.style.setProperty('--dy', m.dy + 'px'); }
     });
   }
+  if (e.turned) { top = h('div.e-turn', { style: 'transform:rotate(' + e.turned + 'deg)' }, top); }
   el.appendChild(top); fillElement(body, e, show, playing, tall);
   return el;
 }

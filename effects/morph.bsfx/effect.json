@@ -1,0 +1,18 @@
+{
+  "format": "bsfx 0.2",
+  "kind": "transition",
+  "id": "io.github.hojokaiser.morph",
+  "name": "Morph",
+  "group": "Transitions",
+  "description": "Finds what moved between two pictures and moves it there. What is new or gone fades.",
+  "version": "1.0",
+  "license": "MIT",
+  "author": "Hojokaiser",
+  "inputs": [{"name": "Source"}, {"name": "Target"}],
+  "margin": "all",
+  "passes": ["shrink", "wide", "near", "agree", "fine", "soften", "lead", "morph"],
+  "params": [
+    {"id": "reach", "name": "How far things may move", "type": "double", "default": 0.5, "min": 0.05, "max": 0.8},
+    {"id": "gentle", "name": "Soft start and end", "type": "bool", "default": true}
+  ]
+}

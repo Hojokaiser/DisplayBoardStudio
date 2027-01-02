@@ -1,9 +1,9 @@
 data;8;both;Live data and times;data.js qr.js
-drawing;24;both;Cards and pages;slides.js slides.css page.js
-player;14;both;Player;player.js
-style;31;both;Buttons and windows;app.css
+drawing;25;both;Cards and pages;slides.js slides.css page.js morph.js
+player;15;both;Player;player.js
+style;32;both;Buttons and windows;app.css
 viewer;6;screen;Screen;viewer.js
-editor;26;board;Board editor and page builder;designer.js studio.js order.js inline.js props.js steps.js choice.js watch.js
+editor;27;board;Board editor and page builder;designer.js studio.js order.js inline.js props.js steps.js choice.js watch.js
 formats;1;board;Social media formats;formats.js
 campaign;7;board;Social media export;campaign.js
 billboard;9;board;Billboards;billboard.js
@@ -11,10 +11,11 @@ many;2;board;Change many at once;many.js
 till;3;board;Prices from your till;till.js
 schedule;6;board;Schedule;schedule.js
 screens;12;board;Sending to screens;screens.js manage.js
-video;13;board;Video export;video.js mp4.js
+video;14;board;Video export;video.js mp4.js
 phone;13;board;Phone version;share.js web.js web.css
 photos;3;board;Photos and cut-out;photo.js cutout.js
-effects;1;board;Photo effects;effects.js looks.js
+pptx;1;board;PowerPoint import;pptx.js
+effects;2;board;Photo effects;effects.js looks.js
 free;4;board;Free pictures and music;free.js
 templates;4;board;Ready-made boards;templates.js
 about;8;board;About and thanks;about.js

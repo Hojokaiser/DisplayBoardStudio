@@ -179,13 +179,23 @@ var player = (function () {
   function revive(v) { var was = v.was; v.was = v.currentTime; if (!v.error && was !== v.currentTime) return; v.was = -1; v.load(); var p = v.play(); if (p) p.catch(function () {}); }
   function seconds() { return Math.max(2, at.secs || 10); }
   function wait(s) { clearTimeout(timer); if (held) return; left = s * 1000; ends = Date.now() + left; if (!paused) timer = setTimeout(go, left, 1); }
-  function swap(el) {
-    var old = layer;
+  // s: the card that comes, if it may say how
+  var morphing = null;
+  function swap(el, s) {
+    var old = layer, last = was; was = s || null; if (morphing) morphing();
     layer = el; el.className += ' p-layer'; if (show.bill && show.bill.cut) el.style.transition = 'none';
     stage.appendChild(el); fitSlide(el);
+    var cut = s && s.come === 'cut', m = null; if (cut) el.style.transition = 'none';
+    if (s && s.come === 'morph' && last && last !== s && last.type === 'page' && s.type === 'page' && old && old.px === el.px && !(show.bill && show.bill.cut) && typeof morphInto === 'function') {
+      el.style.transition = 'none'; el.style.opacity = 1; m = morphInto(old, el, shownEls(last), shownEls(s), comeSecs(s));
+    }
+    if (!m) { el.style.opacity = 0; el.style.transition = cut || show.bill && show.bill.cut ? 'none' : ''; }
     el.getBoundingClientRect(); el.style.opacity = 1;
-    if (old) setTimeout(function () { [].forEach.call(old.querySelectorAll('video'), function (x) { x.removeAttribute('src'); x.load(); }); old.remove(); }, 700);
+    function away() { if (!old) return; [].forEach.call(old.querySelectorAll('video'), function (x) { x.removeAttribute('src'); x.load(); }); old.remove(); old = null; }
+    if (!m) { if (old) setTimeout(away, 700); return; }
+    var t = setTimeout(function () { morphing(); }, comeSecs(s) * 1000); morphing = function () { clearTimeout(t); morphing = null; m.end(); away(); };
   }
+  var was = null; function shownEls(s) { return eff.other ? otherShape(s.els || [], eff.shape !== 'wide') : s.els || []; }
   function blank() {
     if (!layer || layer.kind !== 'blank') {
       var el = h('div.slide.t-' + (show.theme === 'own' ? 'slate' : show.theme) + (eff.shape === 'wide' ? '' : '.tall'));
@@ -199,19 +209,19 @@ var player = (function () {
   function put(s) {
     sayMade();
     var el = drawSlide(s, eff, true), v = el.querySelector('video');
-    el.sid = s.id; el.due = dueKey(s, view.at || new Date(), isAway);
+    el.sid = s.id; el.due = dueKey(s, view.at || new Date(), isAway); el.px = eff.px.join();
     if (s.type === 'page') {
-      swap(el);
+      swap(el, s);
       [].forEach.call(el.querySelectorAll('video'), function (x) { x.muted = true; var p = x.play(); if (p) p.catch(function () {}); });
       return wait(seconds());
     }
-    if (!v) { swap(el); return wait(seconds()); }
+    if (!v) { swap(el, s); return wait(seconds()); }
     el.video = v; v.muted = !s.sound;
     var full = s.full !== false, failed = function () { if (layer === el) wait(Math.min(30, 1.5 * ++fails)); };
     v.onplaying = function () { fails = 0; };
     v.onended = function () { if (layer !== el) return; if (full) { if (held || step() === at) { v.currentTime = 0; v.play(); } else go(1); } else { v.currentTime = 0; v.play(); } };
     v.onerror = failed;
-    swap(el);
+    swap(el, s);
     clearTimeout(timer);
     var p = v.play();
     if (p) p.catch(function () { v.muted = true; v.play().catch(failed); }); // no sound allowed yet: play without it
@@ -319,7 +329,7 @@ var player = (function () {
     document.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fsChange);
     document.removeEventListener('visibilitychange', visible); window.removeEventListener('resize', size);
     if (lock) { lock.release(); lock = null; }
-    held = false; box.classList.remove('held');
+    held = false; box.classList.remove('held'); if (morphing) morphing(); was = null;
     stage = null; layer = null; box.textContent = ''; box.hidden = true;
     if (document.fullscreenElement) document.exitFullscreen();
     host.playing(false);
