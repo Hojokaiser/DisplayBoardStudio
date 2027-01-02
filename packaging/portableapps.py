@@ -10,7 +10,6 @@ for p in (info, prog, src, f'{out}/Data'): os.makedirs(p)
 shutil.copy(exe, f'{prog}/DisplayBoardStudio.exe'); shutil.copy(starter, f'{out}/DisplayBoardStudioPortable.exe')
 for f in ('LICENSE', 'NOTICE', 'ui/licenses.txt', 'ui/LICENSE-Inter.txt'): shutil.copy(f'{top}/{f}', prog)
 shutil.copy(f'{top}/src/portable.rs', src)
-open(f'{src}/EULA.txt', 'w', newline='\r\n').write(open(f'{top}/NOTICE').read() + '\n' + '-' * 78 + '\n\n' + open(f'{top}/LICENSE').read())  # the PortableApps.com Installer shows it
 open(f'{src}/Readme.txt', 'w', newline='\r\n').write('DisplayBoardStudioPortable.exe starts App\\DisplayBoardStudio\\DisplayBoardStudio.exe and tells it to keep everything in Data.\nIts source is portable.rs. The complete source code is offered beside this download.\n')
 open(f'{info}/appinfo.ini', 'w', newline='\r\n').write(f"""[Format]
 Type=PortableApps.comFormat
@@ -30,7 +29,6 @@ Shareable=true
 OpenSource=true
 Freeware=true
 CommercialUse=true
-EULAVersion=1
 
 [Version]
 PackageVersion={int(y)}.{int(mo) * 100 + int(d)}.{int(h) * 100 + int(mi)}.0

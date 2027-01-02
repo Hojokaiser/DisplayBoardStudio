@@ -5,8 +5,8 @@
 #   ./build.sh --stamp    the same, with the current time as the new version
 set -euo pipefail
 cd "$(dirname "$0")"
-. packaging/where.sh; cache=$(luma_tools)
-here=$PWD target=$HOME/.cache/display-board-studio-build
+. packaging/where.sh; cache=$(luma_tools); temp_here
+here=$PWD target=$(work_dir)
 [ "${1:-}" = --stamp ] && date +%Y.%m.%d.%H.%M > VERSION
 [ "${1:-}" != --stamp ] || ./part.py stamp # before compiling: the numbers go into the program
 ./seal.py check # the credit file must be as its maker sealed it

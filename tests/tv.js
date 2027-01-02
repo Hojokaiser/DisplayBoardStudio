@@ -1,4 +1,7 @@
 // The TV's page with a pretend program, driven in one headless Chrome. Used by tests/player.js.
+process.env.TMPDIR=require('child_process').execFileSync('bash',['-c','. "$0" && temp_here && echo "$TMPDIR"',__dirname+'/../packaging/where.sh']).toString().trim(); // temporary files: see packaging/where.sh
+// Chrome leaves the folder of its socket behind; the profile says where it is.
+const socketOf=d=>{try{const p=require('path').dirname(require('fs').readlinkSync(d+'/SingletonSocket'));return /com\.google\.Chrome\.\w+$/.test(p)?p:''}catch(e){return ''}},drop=p=>p&&require('fs').rmSync(p,{recursive:true,force:true});
 const http=require('http'),fs=require('fs'),cp=require('child_process'),os=require('os');
 const UI=__dirname+'/../ui/';
 const T={js:'text/javascript',css:'text/css',html:'text/html',svg:'image/svg+xml',woff2:'font/woff2',ttf:'font/ttf',otf:'font/otf'};
@@ -23,7 +26,7 @@ exports.start=async function(o={}){
     const n=p||(o.page||'viewer.html'),f=UI+n;if(!fs.existsSync(f)){r.statusCode=404;return r.end()}r.setHeader('Content-Type',T[f.split('.').pop()]||'application/octet-stream');let t=fs.readFileSync(f);if(S.patch[n])t=Buffer.from(S.patch[n](t.toString()));r.end(t)})});
   await new Promise(k=>srv.listen(0,'127.0.0.1',k));const url='http://127.0.0.1:'+srv.address().port+'/';
   const dir=fs.mkdtempSync(os.tmpdir()+'/dbs-tv-');
-  const ch=cp.spawn('google-chrome',['--headless=new','--remote-debugging-port=0','--user-data-dir='+dir,'--no-first-run','--mute-audio','--autoplay-policy=no-user-gesture-required',...(o.flags||[]),'--window-size='+(o.size||'1920,1080'),'about:blank'],{stdio:['ignore','ignore','pipe'],detached:true});
+  const ch=cp.spawn('google-chrome',['--headless=new','--remote-debugging-port=0','--user-data-dir='+dir,'--no-first-run','--disable-background-networking','--disable-component-update','--mute-audio','--autoplay-policy=no-user-gesture-required',...(o.flags||[]),'--window-size='+(o.size||'1920,1080'),'about:blank'],{stdio:['ignore','ignore','pipe'],detached:true});
   const ws=await new Promise((k,no)=>{let s='';ch.stderr.on('data',d=>{s+=d;const m=s.match(/ws:\S+/);if(m)k(m[0])});setTimeout(()=>no(new Error('chrome did not start '+s.slice(0,400))),25000)});const port=new URL(ws).port;
   async function page(){const t=await(await fetch('http://127.0.0.1:'+port+'/json/new?'+encodeURIComponent('about:blank'),{method:'PUT'})).json();const w=new WebSocket(t.webSocketDebuggerUrl);await new Promise(k=>w.onopen=k);let id=0;const W={},errs=[],P={errs};
     w.onmessage=m=>{m=JSON.parse(m.data);if(m.id){if(W[m.id])W[m.id](m);delete W[m.id]}else{if(m.method==='Runtime.exceptionThrown'){const d=m.params.exceptionDetails;errs.push(((d.exception&&d.exception.description)||d.text).split('\n').slice(0,3).join(' | '))}if(P.on)P.on(m)}};
@@ -39,7 +42,7 @@ exports.start=async function(o={}){
     P.metrics=async()=>{const m=(await P.send('Performance.getMetrics')).result.metrics;return Object.fromEntries(m.map(x=>[x.name,x.value]))};
     return P}
   const push=(e)=>S.ev.forEach(r=>r.write('event: '+e+'\ndata: 1\n\n'));
-  return{S,url,page,push,stop:()=>new Promise(k=>{const end=()=>{srv.closeAllConnections();srv.close();setTimeout(()=>{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});k()},300)};ch.on('exit',end);try{process.kill(-ch.pid,'SIGTERM')}catch(e){ch.kill()}setTimeout(()=>{try{process.kill(-ch.pid,'SIGKILL')}catch(e){}},4000)})};
+  return{S,url,page,push,stop:()=>new Promise(k=>{const sock=socketOf(dir),end=()=>{drop(sock);srv.closeAllConnections();srv.close();setTimeout(()=>{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});k()},300)};ch.on('exit',end);try{process.kill(-ch.pid,'SIGTERM')}catch(e){ch.kill()}setTimeout(()=>{try{process.kill(-ch.pid,'SIGKILL')}catch(e){}},4000)})};
 };
 exports.run=async(o,fn)=>{let C;const kill=setTimeout(()=>{console.log('TIME OVER');if(C)C.stop().then(()=>process.exit(1));else process.exit(1)},(o.limit||55)*1000);try{C=await exports.start(o);await fn(C,C.S)}catch(e){console.log('ERR',e.stack||e)}finally{clearTimeout(kill);if(C)await C.stop()}};
 exports.menu=(id,next,more)=>Object.assign({id,type:'menu',title:'Menu '+id,secs:3,next:next||null,rows:[{name:'Burger',price:'95.00'},{name:'Pasta',price:'85.00'},{name:'Tea',price:'20.00'}]},more);

@@ -1,4 +1,7 @@
 // serves ui/ read-only with a stub of api/, and drives a headless Chrome of its own
+process.env.TMPDIR=require('child_process').execFileSync('bash',['-c','. "$0" && temp_here && echo "$TMPDIR"',__dirname+'/../packaging/where.sh']).toString().trim(); // temporary files: see packaging/where.sh
+// Chrome leaves the folder of its socket behind; the profile says where it is.
+const socketOf=d=>{try{const p=require('path').dirname(require('fs').readlinkSync(d+'/SingletonSocket'));return /com\.google\.Chrome\.\w+$/.test(p)?p:''}catch(e){return ''}},drop=p=>p&&require('fs').rmSync(p,{recursive:true,force:true});
 const http=require('http'),fs=require('fs'),cp=require('child_process'),UI=__dirname+'/../ui/';
 const T={js:'text/javascript',css:'text/css',html:'text/html',svg:'image/svg+xml'};
 const S={saved:'',saves:0,mediaDelay:0,flags:[],pic:null};
@@ -16,7 +19,7 @@ exports.start=async function(profile){
     if(p==='api/screens')return r.end('[]');if(p==='api/parts')return r.end(S.parts||'');if(p==='api/part'){r.setHeader('X-Status','200');S.added=(S.added||[]).concat(b.toString());return r.end('ok')}if(p==='api/trial')return r.end('');if(p.startsWith('api/'))return r.end('{}');
     const f=UI+(p||'designer.html');if(!fs.existsSync(f)){r.statusCode=404;return r.end()}r.setHeader('Content-Type',T[f.split('.').pop()]||'application/octet-stream');r.end(fs.readFileSync(f))})});
   await new Promise(k=>srv.listen(0,'127.0.0.1',k));const url='http://127.0.0.1:'+srv.address().port+'/';
-  const ch=cp.spawn('google-chrome',['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run',...S.flags,'--window-size=1380,860','about:blank'],{stdio:['ignore','ignore','pipe']});
+  const ch=cp.spawn('google-chrome',['--headless=new','--remote-debugging-port=0','--user-data-dir='+profile,'--no-first-run','--disable-background-networking','--disable-component-update',...S.flags,'--window-size=1380,860','about:blank'],{stdio:['ignore','ignore','pipe']});
   const ws=await new Promise(k=>{let s='';ch.stderr.on('data',d=>{s+=d;const m=s.match(/ws:\S+/);if(m)k(m[0])})});const port=new URL(ws).port;
   async function page(){const t=await(await fetch('http://127.0.0.1:'+port+'/json/new?'+encodeURIComponent('about:blank'),{method:'PUT'})).json();const w=new WebSocket(t.webSocketDebuggerUrl);await new Promise(k=>w.onopen=k);let id=0;const W={},errs=[];
     w.onmessage=m=>{m=JSON.parse(m.data);if(m.id){W[m.id](m);delete W[m.id]}else if(m.method==='Runtime.exceptionThrown'){const d=m.params.exceptionDetails;errs.push(((d.exception&&d.exception.description)||d.text).split('\n').slice(0,3).join(' | '))}};
@@ -34,7 +37,7 @@ exports.start=async function(profile){
      key:async(key,code,vk,mod=0,text)=>{await send('Input.dispatchKeyEvent',{type:text?'keyDown':'rawKeyDown',key,code,windowsVirtualKeyCode:vk,modifiers:mod,text});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:vk,modifiers:mod})},
      open:async()=>{await send('Page.navigate',{url});for(let i=0;i<60;i++){await P.wait(200);if(await P.ev(`!!document.querySelector('.home')`))break}await P.ev(`document.querySelector('.home')&&document.querySelector('.home').remove()`);await P.wait(200)},
      shot:async f=>fs.writeFileSync(f,Buffer.from((await send('Page.captureScreenshot')).result.data,'base64'))};return P}
-  return{page,url,stop:()=>new Promise(k=>{ch.on('exit',()=>{srv.closeAllConnections();srv.close();k()});ch.kill()})};
+  return{page,url,stop:()=>new Promise(k=>{const sock=socketOf(profile);ch.on('exit',()=>{drop(sock);srv.closeAllConnections();srv.close();k()});ch.kill()})};
 };
 exports.board=(slides,more)=>JSON.stringify({v:1,screens:{},current:'b1',shows:[Object.assign({id:'b1',name:'One',shape:'wide',theme:'slate',first:slides[0]&&slides[0].id,slides},more)]});
 exports.menu=(id,next)=>({id,type:'menu',title:'Menu '+id,secs:12,x:0,y:0,next:next||null,rows:[{name:'Burger',price:'95.00'},{name:'Pasta',price:'85.00'},{name:'Tea',price:'20.00'}]});

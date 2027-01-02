@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Runs the Android app's service on this PC against the real PC program: storage, links, checks, and boards sent both ways."""
 import gzip, http.client, http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time
-top = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); cache = os.path.expanduser('~/.cache/display-board-studio-build')
-tmp = tempfile.mkdtemp(prefix='vfs-', dir=cache); running = []; good = 0
+top = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, top + '/tests'); import place; cache = place.work
+tmp = tempfile.mkdtemp(prefix='vfs-', dir=tempfile.tempdir); running = []; good = 0
 def ok(what, yes, more=''):
     global good
     print(('ok   ' if yes else 'FAIL ') + what, '' if yes else more); good += bool(yes)

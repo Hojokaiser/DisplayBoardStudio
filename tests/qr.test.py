@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Draws QR codes with ui/qr.js and reads them back with GStreamer's zbar.
-import json, pathlib, subprocess, sys, tempfile
+import place, json, pathlib, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 here = pathlib.Path(__file__).resolve().parent
