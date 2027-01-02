@@ -3,9 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 id=io.github.hojokaiser.DisplayBoardStudio v=$(cat VERSION) out=$PWD/dist name=DisplayBoardStudio
-bin=$HOME/.cache/display-board-studio-build/release/display-board-studio
-exe=$HOME/.cache/display-board-studio-build/win/i686-win7-windows-gnu/release/display-board-studio.exe
-. packaging/where.sh; tools=$(luma_tools)/appimage-tools
+. packaging/where.sh; temp_here
+bin=$(work_dir)/release/display-board-studio
+exe=$(work_dir)/win/i686-win7-windows-gnu/release/display-board-studio.exe
+tools=$(luma_tools)/appimage-tools
 if ./part.py | grep -q changed; then echo "Something changed since the last build: run ./build.sh --stamp first."; exit 1; fi
 w=$(mktemp -d); trap 'rm -r "$w"' EXIT; chmod 755 "$w"; mkdir -p dist
 flat() {
@@ -27,13 +28,12 @@ appimage() {
     local a=$w/AppDir
     install -Dm755 "$bin" "$a/AppRun"; install -m644 packaging/display-board-studio.png "$a/$id.png"; install -m644 packaging/$id.desktop "$a/"
     install -Dm644 LICENSE NOTICE ui/LICENSE-Inter.txt ui/licenses.txt -t "$a/usr/share/licenses/display-board-studio"
-    ARCH=x86_64 "$tools/appimagetool" --appimage-extract-and-run --no-appstream --comp zstd --runtime-file "$tools/runtime-x86_64" "$a" "$out/$name-$v-linux-x86_64.AppImage"
+    TMPDIR=$w ARCH=x86_64 "$tools/appimagetool" --appimage-extract-and-run --no-appstream --comp zstd --runtime-file "$tools/runtime-x86_64" "$a" "$out/$name-$v-linux-x86_64.AppImage"
 }
 windows() {
     # For Windows: PortableApps.com Format. The folder goes into X:\PortableApps, or anywhere else.
     python3 packaging/portableapps.py "$w/paf/DisplayBoardStudioPortable" "$exe" "${exe%.exe}-portable.exe"
-    local n=${NSIS:-$HOME/.cache/audiodeck-build/nsis/usr} paf=$w/paf/DisplayBoardStudioPortable
-    NSISDIR=$n/share/nsis "$n/bin/makensis" -WX -V2 -DVERSION="$v" -DVERSION4="$(sed -n 's/^PackageVersion=\([0-9.]*\).*/\1/p' "$paf/App/AppInfo/appinfo.ini")" -DICON="$paf/App/AppInfo/appicon.ico" -DSOURCE="$paf" -DOUT="$out/DisplayBoardStudioPortable_${v}_English.paf.exe" packaging/portableapps/installer.nsi
+    packaging/paf.py "$w/paf/DisplayBoardStudioPortable" "$v" "$(luma_tools)/pa/Installer" "$(luma_tools)/nsis/usr" "$out" # PortableApps.com's own installer
     cp "$exe" "$out/$name-$v-windows-setup.exe"
     # Without the three values from Partner Center in identity.json the Store package is only a draft.
     mkdir "$w/store"; cp "$exe" "$w/store/DisplayBoardStudio.exe"; cp LICENSE "$w/store/LICENSE.txt"; cp NOTICE "$w/store/NOTICE.txt"; cp ui/licenses.txt ui/LICENSE-Inter.txt "$w/store/"

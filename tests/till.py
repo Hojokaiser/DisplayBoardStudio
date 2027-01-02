@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The program against a pretend Loyverse and Zoho: keys stay inside, redirects are not followed with a key. tests/till.py <program command...>, with the address of its page as its first line."""
 import sys; sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))))
-import part, http.client, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, urllib.parse
+import part, place, http.client, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, urllib.parse
 seen, bad = [], []
 class Till(http.server.BaseHTTPRequestHandler):
     def log_message(s, *a): pass
@@ -19,7 +19,7 @@ class Till(http.server.BaseHTTPRequestHandler):
         if f['client_secret'] != ['sec'] or f.get('code', ['good']) != ['good']: return s.out(200, {'error': 'invalid_code'})
         s.out(200, {'access_token': f'pass{n}', 'api_domain': 'https:\\/\\/www.zohoapis.com'.replace('\\', ''), 'expires_in': 3600, **({'refresh_token': '1000.re'} if f['grant_type'] == ['authorization_code'] else {})})
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Till); port = srv.server_port; threading.Thread(target=srv.serve_forever, daemon=True).start()
-dir = tempfile.mkdtemp(prefix='dbs-till-', dir=os.path.expanduser('~/.cache/display-board-studio-build')); os.makedirs(dir + '/data')
+dir = tempfile.mkdtemp(prefix='dbs-till-', dir=place.tempfile.tempdir); os.makedirs(dir + '/data')
 cmd = [a.replace('{data}', dir + '/data').replace('{till}', f'http://127.0.0.1:{port}') for a in sys.argv[1:]]
 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, start_new_session=True, env={**os.environ, 'DISPLAY_BOARD_STUDIO_DATA': dir + '/data', 'DBS_TILL_TEST': f'http://127.0.0.1:{port}'})
 def ok(what, yes, more=''):

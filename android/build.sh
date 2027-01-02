@@ -4,12 +4,12 @@
 #   ./build.sh classes   only compiles, for android/test.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); top=$(dirname "$here")
-. "$top/packaging/where.sh"; sdk=${SDK:-$(android_sdk)} out=$HOME/.cache/display-board-studio-build/android
+. "$top/packaging/where.sh"; sdk=${SDK:-$(android_sdk)} out=$(work_dir)/android
 if [ -z "${INSIDE:-}" ]; then
     mkdir -p "$out"; short=$(dirname "$out")/short
     if command -v node >/dev/null; then "$top/packaging/shorten.js" "$short"; else rm -rf "${short:?}"; fi
     exec flatpak run --user --no-documents-portal --filesystem="$top" --filesystem="$sdk:ro" --filesystem="$(dirname "$out")" --env=FLATPAK_ENABLE_SDK_EXT=openjdk17 \
-        --env=INSIDE=1 --env=SDK="$sdk" --env=HOME="$HOME" --command=bash org.freedesktop.Sdk//25.08 "$here/build.sh" "$@"
+        --env=INSIDE=1 --env=DBS_WORK="$(dirname "$out")" --env=SDK="$sdk" --env=HOME="$HOME" --command=bash org.freedesktop.Sdk//25.08 "$here/build.sh" "$@"
 fi
 export PATH=/usr/lib/sdk/openjdk17/bin:$PATH JAVA_HOME=/usr/lib/sdk/openjdk17/jvm/openjdk-17
 tools=$sdk/build-tools jar=$sdk/android.jar api=24 version=$(cat "$top/VERSION")

@@ -2,7 +2,7 @@
 """What the program sends and keeps: the page's files in one packed script, saving, pictures, news for the pages, and answers to those who still talk.
 tests/page.py <program> [folder with shortened scripts]"""
 import sys; sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))))
-import gzip, http.client, os, re, shutil, socket, subprocess, tempfile, threading, time, zlib
+import place, gzip, http.client, os, re, shutil, socket, subprocess, tempfile, threading, time, zlib
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + '/ui/'; short = sys.argv[2] + '/' if len(sys.argv) > 2 else here
 d = tempfile.mkdtemp(prefix='dbs-page-'); bad = []
 p = subprocess.Popen([sys.argv[1], '--no-window'], stdout=subprocess.PIPE, text=True, env={**os.environ, 'DISPLAY_BOARD_STUDIO_DATA': d})

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Memory, threads and open files of the program stay level under many requests, and closing the page ends it. tests/steady.py <program> [rounds]"""
-import http.client, os, re, shutil, subprocess, sys, tempfile, time, concurrent.futures as cf
+import place, http.client, os, re, shutil, subprocess, sys, tempfile, time, concurrent.futures as cf
 d = tempfile.mkdtemp(prefix='dbs-steady-'); p = subprocess.Popen([sys.argv[1], '--no-window'], stdout=subprocess.PIPE, text=True, env={**os.environ, 'DISPLAY_BOARD_STUDIO_DATA': d})
 try:
     m = re.match(r'http://127.0.0.1:(\d+)(/\w+/)', p.stdout.readline()); port, base = int(m[1]), m[2]
