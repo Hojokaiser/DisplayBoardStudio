@@ -28,12 +28,13 @@ try:
     st, v = ask('api/bsfx/file', open(archive, 'rb').read()); ok('installs from the file', (st, v) == (200, b'0.1'), (st, v))
     ok('unpacked', all(os.path.isfile(d + '/components/bsfx/0.1/' + f) for f in ('lib/libbsfx.so', 'lib/libwgpu_native.so', 'NOTICE.txt', 'effects/sepia.bsfx/effect.json')) and open(d + '/components/bsfx/current').read() == '0.1')
     c = json.loads(ask('api/bsfx')[1]); names = [e['name'] for e in c['effects']]
-    ok('lists its effects', c['have'] == '0.1' and len(names) == 13 and {'posterize', 'sepia'} <= set(names) and all(e['e']['format'] == 'bsfx 0.1' for e in c['effects']), names)
+    ok('lists its effects', c['have'] == '0.1' and len(names) >= 13 and {'posterize', 'sepia'} <= set(names) and all(e['e']['format'] == 'bsfx 0.1' for e in c['effects']), names)
     ok('unknown names and settings are refused', [run('../sepia')[1], run('nothing')[1], run('sepia', nothing=1)[1], run('sepia', strength='x')[1]] == [b'bad', b'missing', b'bad', b'bad'])
 
     def near(name, got, want, by):
         diff = max(abs(a - b) for a, b in zip(got, want)); ok(f'{name}: as expected (largest difference {diff})', len(got) == len(want) and diff <= by)
     srgb = lambda v: v / 255
+    fails = [(n, r) for n in names for r in [run(n)] if r[0] != 200 or len(r[1]) != len(pic)]; ok(f'all {len(names)} run with their own settings', not fails, fails)
     st, b = run('posterize', levels=4); ok('posterize runs', st == 200, b[:200])
     if st == 200:
         near('posterize 4', b, [v if i % 4 == 3 else round(round(srgb(v) * 4) / 4 * 255) for i, v in enumerate(pic)], 1)

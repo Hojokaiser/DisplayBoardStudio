@@ -16,7 +16,7 @@ const prog=process.argv[2],arc=process.argv[3]||__dirname+'/../../VideoBlockSpli
     await until(()=>P.ev(`!!${P.btn('Get them')}`),'the offer'); console.log('offer:',await P.ev(`document.querySelector('.fxmore').textContent`)); if(out)await P.shot(out+'/bsfx-offer.png');
     // got from the same file, as "From a file" sends it
     await P.ev(`effects.get(new Blob([new Uint8Array(${JSON.stringify([...fs.readFileSync(arc)])})]))`);
-    await P.press(P.btn('Close')); await P.press(P.btn('Effects')); await until(async()=>await tiles()===14,'the component\'s tiles too');
+    await P.press(P.btn('Close')); await P.press(P.btn('Effects')); await until(async()=>await tiles()>=14,'the component\'s tiles too'); a.ok(await P.ev(`['Sepia','Posterize','Vignette','Chroma Key','Flip'].every(n=>[...document.querySelectorAll('.fx')].some(b=>b.textContent===n))`),'its effects among the tiles');
     a.equal(await P.ev(`document.querySelector('.fxmore').textContent`),'','no offer once it is there');
     await until(()=>P.ev(`[...document.querySelectorAll('.fx canvas')].every(c=>c.style.opacity!=='0.3')`),'every tile drawn',40);
     console.log('tiles:',await P.ev(`[...document.querySelectorAll('.fx')].map(b=>b.textContent).join(', ')`));

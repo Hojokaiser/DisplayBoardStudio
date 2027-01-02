@@ -18,8 +18,8 @@ flat() {
     mkdir -p "$a/files/share/metainfo"
     sed "s/@VERSION@/$v/; s/@DATE@/$(cut -d. -f1-3 <<< "$v" | tr . -)/" packaging/$id.metainfo.xml > "$a/files/share/metainfo/$id.metainfo.xml"
     install -Dm644 LICENSE NOTICE ui/LICENSE-Inter.txt ui/licenses.txt -t "$a/files/share/licenses/$id"
-    # org.freedesktop.Flatpak: opens the window with the PC's own Chrome, Chromium, Brave or Edge.
-    flatpak build-finish "$a" --command=display-board-studio --share=network --talk-name=org.freedesktop.Flatpak
+    # org.freedesktop.Flatpak: opens the window with the PC's own Chrome, Chromium, Brave or Edge. dri: the BSFX component's effects run on the graphics card.
+    flatpak build-finish "$a" --command=display-board-studio --share=network --device=dri --talk-name=org.freedesktop.Flatpak
     flatpak build-export "$w/repo" "$a" stable
     flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$w/repo" "$out/$name-$v.flatpak" $id stable
 }
